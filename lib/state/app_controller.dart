@@ -1,0 +1,877 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/config_builder.dart';
+import '../core/core_installer.dart';
+import '../core/geo.dart';
+import '../core/http.dart';
+import '../core/latency.dart';
+import '../core/paths.dart';
+import '../core/platform_integration.dart';
+import '../core/proxy_core.dart';
+import '../core/subscription_parser.dart';
+import '../core/system_proxy.dart';
+import '../models/log_entry.dart';
+import '../models/server.dart';
+import 'log_store.dart';
+import 'settings.dart';
+import 'storage.dart';
+
+enum ConnectionStatus { disconnected, connecting, connected, disconnecting }
+
+/// Result of importing pasted text or a subscription.
+class ImportResult {
+  ImportResult(this.added, this.skipped);
+  final int added;
+  final List<String> skipped;
+}
+
+/// Single source of truth for connection state, servers and subscriptions.
+class AppController extends ChangeNotifier {
+  AppController({
+    ProxyCore? core,
+    SettingsStore? settings,
+    LogStore? logs,
+    this.paths,
+    this.enableSystemIntegration = true,
+  }) : settings = settings ?? SettingsStore(),
+       logs = logs ?? LogStore(),
+       _core = core ?? XrayCore(paths!),
+       installer = paths == null ? null : CoreInstaller(paths),
+       _storage = Storage(paths?.stateFile);
+
+  final SettingsStore settings;
+  final LogStore logs;
+  final AppPaths? paths;
+
+  /// Off in tests: no system proxy, geo lookups, tray or launch agents.
+  final bool enableSystemIntegration;
+
+  final ProxyCore _core;
+  final CoreInstaller? installer;
+  final Storage _storage;
+  TrayBridge? _tray;
+
+  final _messages = StreamController<String>.broadcast();
+
+  /// User-facing notifications (shown as toasts).
+  Stream<String> get messages => _messages.stream;
+  void _say(String m) => _messages.add(m);
+
+  final List<StreamSubscription<dynamic>> _subs = [];
+  bool _initialized = false;
+
+  // ---------------------------------------------------------------- init
+
+  Future<void> init({void Function()? onShowWindow}) async {
+    if (_initialized) return;
+    _initialized = true;
+    _subs
+      ..add(
+        _core.logs.listen((e) {
+          final min = settings.logLevel.level;
+          if (min != null && e.level.index >= min.index) logs.add(e);
+        }),
+      )
+      ..add(
+        _core.traffic.listen((s) {
+          if (_status != ConnectionStatus.connected) return;
+          _traffic = s;
+          notifyListeners();
+        }),
+      )
+      ..add(_core.crashes.listen((_) => _onCoreCrash()));
+
+    await settings.load();
+    final stored = await _storage.load();
+    _subscriptions = [...stored.subscriptions];
+    _servers = [...stored.servers];
+    _selectedId = stored.selectedId;
+    userGeo = stored.userGeo;
+    _lastSettingsSignature = _settingsSignature();
+    _lastMode = settings.mode;
+    _lastLaunchAtLogin = settings.launchAtLogin;
+    settings.addListener(_onSettingsChanged);
+    notifyListeners();
+
+    final core = _core;
+    if (core is XrayCore) await core.killOrphan();
+    if (enableSystemIntegration &&
+        await SystemProxy.isPointingAt(settings.httpPort)) {
+      await SystemProxy.disable();
+      logs.log(
+        LogLevel.warning,
+        'proxy',
+        'cleared system proxy left over from a previous session',
+      );
+    }
+
+    if (enableSystemIntegration) {
+      _tray = TrayBridge(
+        onToggleConnection: toggleConnection,
+        onShowWindow: onShowWindow ?? () {},
+      );
+      _syncTray();
+    }
+
+    coreVersion = await installer?.installedVersion();
+    notifyListeners();
+
+    if (enableSystemIntegration) unawaited(_refreshUserGeo());
+    unawaited(_updateDueSubscriptions());
+    if (settings.connectOnLaunch && _servers.isNotEmpty) unawaited(connect());
+  }
+
+  Future<void> _refreshUserGeo() async {
+    final g = await lookupIpGeo();
+    if (g == null || isConnected) return;
+    userGeo = g;
+    _persist();
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- state
+
+  ConnectionStatus _status = ConnectionStatus.disconnected;
+  ConnectionStatus get status => _status;
+  bool get isConnected => _status == ConnectionStatus.connected;
+  bool get isBusy =>
+      _status == ConnectionStatus.connecting ||
+      _status == ConnectionStatus.disconnecting;
+
+  int? get corePid => _core.pid;
+
+  List<Server> _servers = [];
+  List<Server> get servers => _servers;
+
+  List<Subscription> _subscriptions = [];
+  List<Subscription> get subscriptions => _subscriptions;
+
+  Subscription? subscriptionById(String? id) {
+    for (final s in _subscriptions) {
+      if (s.id == id) return s;
+    }
+    return null;
+  }
+
+  String sourceName(Server s) =>
+      subscriptionById(s.subscriptionId)?.name ?? 'Manual';
+
+  String? _selectedId;
+  Server? get selected {
+    if (_servers.isEmpty) return null;
+    return byId(_selectedId ?? '') ?? _servers.first;
+  }
+
+  Server? byId(String id) {
+    for (final s in _servers) {
+      if (s.id == id) return s;
+    }
+    return null;
+  }
+
+  /// The user's own location (direct connection).
+  IpGeo? userGeo;
+  GeoPoint? get userLocation =>
+      userGeo == null ? null : GeoPoint(userGeo!.lat, userGeo!.lon);
+
+  /// Exit IP while connected.
+  String? exitIp;
+
+  DateTime? _connectedAt;
+  Duration get sessionDuration => _connectedAt == null
+      ? Duration.zero
+      : DateTime.now().difference(_connectedAt!);
+
+  String get sessionLabel {
+    final d = sessionDuration;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(d.inHours)}:${two(d.inMinutes % 60)}:${two(d.inSeconds % 60)}';
+  }
+
+  TrafficSample? _traffic;
+  TrafficSample? get traffic => isConnected ? _traffic : null;
+
+  bool testingLatency = false;
+  bool updatingSubscriptions = false;
+
+  /// Installed Xray-core version, null if missing.
+  String? coreVersion;
+
+  /// 0..1 while downloading the core, null otherwise.
+  double? coreInstallProgress;
+  bool updatingGeo = false;
+
+  Timer? _clock;
+  int _crashRetries = 0;
+
+  int get _metricsPort =>
+      settings.httpPort + 2 <= 65535 ? settings.httpPort + 2 : 10812;
+
+  // ---------------------------------------------------------- connection
+
+  Future<void> toggleConnection() async {
+    switch (_status) {
+      case ConnectionStatus.disconnected:
+        await connect();
+      case ConnectionStatus.connected:
+        await disconnect();
+      default:
+        break;
+    }
+  }
+
+  Future<void> connect() async {
+    if (_status != ConnectionStatus.disconnected) return;
+    final server = selected;
+    if (server == null) {
+      _say('Add a subscription or server first');
+      return;
+    }
+    _status = ConnectionStatus.connecting;
+    notifyListeners();
+    _syncTray();
+    try {
+      if (installer != null && !installer!.isInstalled) {
+        logs.log(LogLevel.info, 'core', 'Xray-core not found, downloading…');
+        await installCore();
+        if (!installer!.isInstalled) {
+          throw CoreStartException('Xray-core is not installed');
+        }
+      }
+      final config = buildRunConfig(
+        server,
+        BuildOptions(
+          settings: settings,
+          metricsPort: _metricsPort,
+          hasGeoip: installer?.hasGeoip ?? false,
+          hasGeosite: installer?.hasGeosite ?? false,
+          localCountry: userGeo?.countryCode,
+        ),
+      );
+      logs.log(
+        LogLevel.info,
+        'core',
+        'starting ${server.name} (${server.stack})',
+      );
+      await _core.start(
+        config,
+        readyPort: settings.socksPort,
+        metricsPort: _metricsPort,
+      );
+
+      if (enableSystemIntegration &&
+          settings.mode == ConnectionMode.systemProxy) {
+        final errors = await SystemProxy.enable(
+          httpPort: settings.httpPort,
+          socksPort: settings.socksPort,
+        );
+        for (final e in errors) {
+          logs.log(LogLevel.warning, 'proxy', e);
+        }
+        if (errors.isNotEmpty) {
+          _say(
+            'Could not set the system proxy on every network service — see Logs',
+          );
+        }
+      }
+
+      _status = ConnectionStatus.connected;
+      _connectedAt = DateTime.now();
+      _crashRetries = 0;
+      _clock?.cancel();
+      _clock = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => notifyListeners(),
+      );
+      _persist();
+      if (enableSystemIntegration) unawaited(_lookupExit(server.id));
+    } catch (e) {
+      logs.log(LogLevel.error, 'core', 'failed to connect: $e');
+      _say('Connection failed: $e');
+      await _core.stop();
+      _status = ConnectionStatus.disconnected;
+    }
+    notifyListeners();
+    _syncTray();
+  }
+
+  Future<void> _lookupExit(String serverId) async {
+    final g = await lookupIpGeo(proxyPort: settings.httpPort);
+    if (!isConnected || selected?.id != serverId) return;
+    if (g == null) {
+      logs.log(LogLevel.warning, 'geo', 'could not determine the exit IP');
+      return;
+    }
+    exitIp = g.ip;
+    logs.log(
+      LogLevel.info,
+      'geo',
+      'exit IP ${g.ip} · ${g.city ?? ''} ${g.countryCode ?? ''}'.trim(),
+    );
+    _replace(serverId, (s) => s.copyWith(exitGeo: g));
+  }
+
+  Future<void> disconnect() async {
+    if (_status != ConnectionStatus.connected) return;
+    _status = ConnectionStatus.disconnecting;
+    notifyListeners();
+    _syncTray();
+    await _teardown();
+    _status = ConnectionStatus.disconnected;
+    notifyListeners();
+    _syncTray();
+  }
+
+  Future<void> _teardown() async {
+    if (enableSystemIntegration &&
+        settings.mode == ConnectionMode.systemProxy) {
+      for (final e in await SystemProxy.disable()) {
+        logs.log(LogLevel.warning, 'proxy', e);
+      }
+    }
+    await _core.stop();
+    _clock?.cancel();
+    _clock = null;
+    _connectedAt = null;
+    _traffic = null;
+    exitIp = null;
+  }
+
+  Future<void> _onCoreCrash() async {
+    if (_status != ConnectionStatus.connected) return;
+    if (settings.reconnectAutomatically && _crashRetries < 3) {
+      _crashRetries++;
+      logs.log(
+        LogLevel.warning,
+        'core',
+        'restarting Xray-core (attempt $_crashRetries of 3)',
+      );
+      _status = ConnectionStatus.disconnected;
+      await Future<void>.delayed(Duration(seconds: _crashRetries));
+      await connect();
+      return;
+    }
+    await _teardown();
+    _status = ConnectionStatus.disconnected;
+    _say('Xray-core stopped unexpectedly — see Logs');
+    notifyListeners();
+    _syncTray();
+  }
+
+  /// Restarts the core so new settings take effect.
+  Future<void> reconnect() async {
+    if (!isConnected) return;
+    await disconnect();
+    await connect();
+  }
+
+  Future<void> selectServer(String id) async {
+    if (id == _selectedId) return;
+    _selectedId = id;
+    _persist();
+    notifyListeners();
+    _syncTray();
+    if (isConnected) await reconnect();
+  }
+
+  Future<void> connectTo(String id) async {
+    if (id != selected?.id) await selectServer(id);
+    if (_status == ConnectionStatus.disconnected) await connect();
+  }
+
+  /// Called before the app quits: restore the system proxy and stop xray.
+  Future<void> shutdown() async {
+    _closing = true;
+    await _latencyTester.close();
+    if (_status == ConnectionStatus.connected || _core.isRunning) {
+      await _teardown();
+      _status = ConnectionStatus.disconnected;
+    }
+    await _storage.flush(_snapshot());
+  }
+
+  // ------------------------------------------------------------ settings
+
+  String? _lastSettingsSignature;
+  ConnectionMode? _lastMode;
+  bool? _lastLaunchAtLogin;
+  Timer? _settingsDebounce;
+
+  String _settingsSignature() => [
+    settings.socksPort,
+    settings.httpPort,
+    settings.allowLan,
+    settings.routingPreset,
+    settings.domainStrategy,
+    settings.blockAds,
+    settings.remoteDns,
+    settings.directDns,
+    settings.fakeDns,
+    settings.logLevel,
+  ].join('|');
+
+  void _onSettingsChanged() {
+    if (settings.launchAtLogin != _lastLaunchAtLogin) {
+      _lastLaunchAtLogin = settings.launchAtLogin;
+      // Launch-at-login requires a helper; not available yet.
+    }
+    _syncTray();
+    if (settings.mode != _lastMode) {
+      final mode = settings.mode;
+      _lastMode = mode;
+      if (isConnected && enableSystemIntegration) {
+        unawaited(
+          mode == ConnectionMode.systemProxy
+              ? SystemProxy.enable(
+                  httpPort: settings.httpPort,
+                  socksPort: settings.socksPort,
+                )
+              : SystemProxy.disable(),
+        );
+      }
+    }
+    final sig = _settingsSignature();
+    if (sig != _lastSettingsSignature) {
+      _lastSettingsSignature = sig;
+      if (isConnected) {
+        _settingsDebounce?.cancel();
+        _settingsDebounce = Timer(const Duration(milliseconds: 700), () {
+          logs.log(
+            LogLevel.info,
+            'core',
+            'settings changed, restarting Xray-core',
+          );
+          reconnect();
+        });
+      }
+    }
+  }
+
+  void _syncTray() {
+    if (_tray == null) return;
+    final s = selected;
+    final title = switch (_status) {
+      ConnectionStatus.connected => 'Connected',
+      ConnectionStatus.connecting => 'Connecting…',
+      ConnectionStatus.disconnecting => 'Disconnecting…',
+      ConnectionStatus.disconnected => 'Not connected',
+    };
+    _tray!
+      ..setIcon(
+        isBusy ? 'tray_busy' : (isConnected ? 'tray_connected' : 'tray_idle'),
+        template: true,
+      )
+      ..setTooltip('$title · ${s?.name ?? ''}');
+  }
+
+  // ------------------------------------------------------- subscriptions
+
+  String _newId() =>
+      '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${Random().nextInt(1 << 20).toRadixString(36)}';
+
+  Future<HttpResult> _fetch(Uri uri) async {
+    // Try through the tunnel first when connected (the panel may be blocked locally).
+    final ports = [if (isConnected) settings.httpPort, null];
+    Object? lastError;
+    for (final port in ports) {
+      try {
+        final r = await httpGet(
+          uri,
+          proxyPort: port,
+          timeout: const Duration(seconds: 25),
+        );
+        if (r.statusCode == 200) return r;
+        lastError = HttpException('HTTP ${r.statusCode}', uri: uri);
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw lastError ?? const HttpException('Request failed');
+  }
+
+  Future<ImportResult> addSubscription(String url, {String? name}) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null ||
+        !uri.hasScheme ||
+        !(uri.scheme == 'http' || uri.scheme == 'https')) {
+      throw const FormatException('Enter an http(s) subscription URL');
+    }
+    final sub = Subscription(
+      id: _newId(),
+      name: name?.trim().isNotEmpty == true ? name!.trim() : uri.host,
+      url: url.trim(),
+    );
+    final r = await _refresh(sub, userNamed: name?.trim().isNotEmpty == true);
+    _subscriptions = [..._subscriptions, sub];
+    _persist();
+    notifyListeners();
+    return r;
+  }
+
+  Future<ImportResult> _refresh(
+    Subscription sub, {
+    bool userNamed = true,
+  }) async {
+    final res = await _fetch(Uri.parse(sub.url));
+    final meta = parseSubscriptionHeaders((h) => res.headers.value(h));
+    final parsed = parseProfiles(res.text, subscriptionId: sub.id);
+    if (parsed.servers.isEmpty) {
+      throw FormatException(
+        parsed.skipped.isNotEmpty
+            ? 'No usable servers (${parsed.skipped.first})'
+            : 'The subscription returned no servers',
+      );
+    }
+    if (!userNamed && meta.title != null && meta.title!.isNotEmpty) {
+      sub.name = meta.title!;
+    }
+    sub
+      ..updatedAt = DateTime.now()
+      ..updateIntervalHours =
+          meta.updateIntervalHours ?? sub.updateIntervalHours
+      ..upload = meta.upload
+      ..download = meta.download
+      ..total = meta.total
+      ..expire = meta.expire
+      ..lastError = null;
+
+    // Keep per-server user state across updates.
+    final old = {for (final s in _servers) s.id: s};
+    final fresh = [
+      for (final s in parsed.servers)
+        old[s.id] == null
+            ? s
+            : Server(
+                id: s.id,
+                name: s.name,
+                kind: s.kind,
+                config: s.config,
+                subscriptionId: s.subscriptionId,
+                raw: s.raw,
+                pingMs: old[s.id]!.pingMs,
+                pingFailed: old[s.id]!.pingFailed,
+                favorite: old[s.id]!.favorite,
+                exitGeo: old[s.id]!.exitGeo,
+              ),
+    ];
+    final firstIndex = _servers.indexWhere((s) => s.subscriptionId == sub.id);
+    final others = _servers.where((s) => s.subscriptionId != sub.id).toList();
+    final at = firstIndex < 0
+        ? others.length
+        : firstIndex.clamp(0, others.length);
+    _servers = [...others.sublist(0, at), ...fresh, ...others.sublist(at)];
+    if (_selectedId == null || byId(_selectedId!) == null) {
+      _selectedId = fresh.first.id;
+    }
+    logs.log(
+      LogLevel.info,
+      'subscription',
+      '${sub.name}: ${fresh.length} servers${parsed.skipped.isEmpty ? '' : ', ${parsed.skipped.length} skipped'}',
+    );
+    for (final s in parsed.skipped.take(5)) {
+      logs.log(LogLevel.warning, 'subscription', s);
+    }
+    return ImportResult(fresh.length, parsed.skipped);
+  }
+
+  Future<void> updateSubscription(String id) async {
+    final sub = subscriptionById(id);
+    if (sub == null) return;
+    try {
+      await _refresh(sub, userNamed: true);
+    } catch (e) {
+      sub.lastError = '$e';
+      logs.log(LogLevel.error, 'subscription', '${sub.name}: $e');
+      _say('Could not update ${sub.name}: $e');
+    }
+    _persist();
+    notifyListeners();
+  }
+
+  /// Updates every subscription (toolbar button).
+  Future<void> updateSubscriptions() async {
+    if (updatingSubscriptions) return;
+    if (_subscriptions.isEmpty) {
+      _say('No subscriptions yet — add one with the + button');
+      return;
+    }
+    updatingSubscriptions = true;
+    notifyListeners();
+    for (final s in [..._subscriptions]) {
+      await updateSubscription(s.id);
+    }
+    updatingSubscriptions = false;
+    notifyListeners();
+  }
+
+  Future<void> _updateDueSubscriptions() async {
+    final due = _subscriptions.where((s) => s.isDue).toList();
+    if (due.isEmpty) return;
+    updatingSubscriptions = true;
+    notifyListeners();
+    for (final s in due) {
+      await updateSubscription(s.id);
+    }
+    updatingSubscriptions = false;
+    notifyListeners();
+  }
+
+  Future<void> removeSubscription(String id) async {
+    final removingSelected = selected?.subscriptionId == id;
+    if (removingSelected && _status != ConnectionStatus.disconnected) {
+      await disconnect();
+    }
+    _subscriptions = _subscriptions.where((s) => s.id != id).toList();
+    _servers = _servers.where((s) => s.subscriptionId != id).toList();
+    if (removingSelected) _selectedId = _servers.firstOrNull?.id;
+    _persist();
+    notifyListeners();
+    _syncTray();
+  }
+
+  void renameSubscription(String id, String name) {
+    final sub = subscriptionById(id);
+    if (sub == null || name.trim().isEmpty) return;
+    sub.name = name.trim();
+    _persist();
+    notifyListeners();
+  }
+
+  /// Imports share links or Xray JSON pasted by the user as manual servers.
+  ImportResult importText(String text) {
+    final parsed = parseProfiles(text);
+    if (parsed.servers.isEmpty) return ImportResult(0, parsed.skipped);
+    final existing = _servers.map((s) => s.id).toSet();
+    var added = 0;
+    final fresh = <Server>[];
+    for (final s in parsed.servers) {
+      // Manual ids are content-based; make re-imports of identical names unique.
+      var server = s;
+      if (existing.contains(s.id)) {
+        server = Server(
+          id: '${s.id}-${_newId()}',
+          name: s.name,
+          kind: s.kind,
+          config: s.config,
+          raw: s.raw,
+        );
+      }
+      fresh.add(server);
+      added++;
+    }
+    _servers = [..._servers, ...fresh];
+    _selectedId ??= fresh.first.id;
+    logs.log(
+      LogLevel.info,
+      'import',
+      'added $added server${added == 1 ? '' : 's'}',
+    );
+    _persist();
+    notifyListeners();
+    return ImportResult(added, parsed.skipped);
+  }
+
+  // -------------------------------------------------------------- servers
+
+  void _replace(String id, Server Function(Server) f) {
+    _servers = [for (final s in _servers) s.id == id ? f(s) : s];
+    _persist();
+    notifyListeners();
+  }
+
+  void toggleFavorite(String id) =>
+      _replace(id, (s) => s.copyWith(favorite: !s.favorite));
+
+  /// Replaces a server's config with hand-edited JSON. Throws on invalid input.
+  Future<void> updateServerConfig(String id, String json) async {
+    final decoded = jsonDecode(json);
+    if (decoded is! Map) throw const FormatException('Expected a JSON object');
+    final server = byId(id);
+    if (server == null) return;
+    final config = decoded.cast<String, dynamic>();
+    if (server.kind == ServerKind.json && config['outbounds'] is! List) {
+      throw const FormatException('A full config needs an "outbounds" array');
+    }
+    if (server.kind == ServerKind.link && config['protocol'] is! String) {
+      throw const FormatException('An outbound needs a "protocol"');
+    }
+    _replace(id, (s) => s.copyWith(config: config, edited: true));
+    if (isConnected && selected?.id == id) await reconnect();
+  }
+
+  Future<void> deleteServer(String id) async {
+    if (id == selected?.id && _status != ConnectionStatus.disconnected) {
+      await disconnect();
+    }
+    _servers = _servers.where((s) => s.id != id).toList();
+    if (_selectedId == id) _selectedId = _servers.firstOrNull?.id;
+    _persist();
+    notifyListeners();
+    _syncTray();
+  }
+
+  final _latencyTester = LatencyTester();
+  bool _closing = false;
+
+  /// Tests real requests through each profile, including its proxy chain.
+  Future<void> testLatency([List<String>? ids]) async {
+    if (_closing || testingLatency || _servers.isEmpty) return;
+    final probePaths = paths;
+    if (probePaths == null || !File(probePaths.xrayBinary).existsSync()) {
+      _say('Install Xray-core before testing latency');
+      return;
+    }
+    testingLatency = true;
+    notifyListeners();
+    final targets = _servers
+        .where((s) => ids == null || ids.contains(s.id))
+        .toList();
+    var failed = 0;
+    try {
+      await runPool<void>([
+        for (final target in targets)
+          () async {
+            if (_closing) return;
+            int? ms;
+            try {
+              ms = await _latencyTester.probe(target, probePaths);
+            } catch (error) {
+              failed++;
+              if (!_closing) {
+                logs.log(LogLevel.warning, 'latency', '${target.name}: $error');
+              }
+            }
+            if (_closing) return;
+            _servers = [
+              for (final s in _servers)
+                if (s.id == target.id && identical(s.config, target.config))
+                  s.copyWith(
+                    pingMs: ms,
+                    clearPing: ms == null,
+                    pingFailed: ms == null,
+                  )
+                else
+                  s,
+            ];
+            notifyListeners();
+          },
+      ]);
+      if (!_closing) {
+        logs.log(
+          LogLevel.info,
+          'latency',
+          'Tested ${targets.length} profiles through Xray, $failed failed',
+        );
+        _persist();
+      }
+    } finally {
+      testingLatency = false;
+      if (!_closing) notifyListeners();
+    }
+  }
+
+  // ----------------------------------------------------------------- core
+
+  int? get _downloadProxy => isConnected ? settings.httpPort : null;
+
+  Future<void> installCore() async {
+    final inst = installer;
+    if (inst == null || coreInstallProgress != null) return;
+    coreInstallProgress = 0;
+    notifyListeners();
+    try {
+      final release = await inst.latestRelease(proxyPort: _downloadProxy);
+      logs.log(
+        LogLevel.info,
+        'core',
+        'downloading Xray-core ${release.version}',
+      );
+      await inst.install(
+        release,
+        proxyPort: _downloadProxy,
+        onProgress: (p) {
+          coreInstallProgress = p;
+          notifyListeners();
+        },
+      );
+      coreVersion = await inst.installedVersion();
+      logs.log(LogLevel.info, 'core', 'installed Xray-core $coreVersion');
+      _say('Xray-core $coreVersion installed');
+    } catch (e) {
+      logs.log(LogLevel.error, 'core', 'install failed: $e');
+      _say('Could not install Xray-core: $e');
+    } finally {
+      coreInstallProgress = null;
+      notifyListeners();
+    }
+  }
+
+  /// Checks GitHub for a newer core and installs it. Returns a status message.
+  Future<String> checkCoreUpdate() async {
+    final inst = installer;
+    if (inst == null) return 'Not available';
+    try {
+      final release = await inst.latestRelease(proxyPort: _downloadProxy);
+      if (coreVersion == release.version) {
+        return 'Xray-core $coreVersion is up to date';
+      }
+      final wasConnected = isConnected;
+      await installCore();
+      if (wasConnected) await reconnect();
+      return 'Updated to Xray-core ${release.version}';
+    } catch (e) {
+      return 'Update check failed: $e';
+    }
+  }
+
+  Future<void> updateGeoFiles() async {
+    final inst = installer;
+    if (inst == null || updatingGeo) return;
+    updatingGeo = true;
+    notifyListeners();
+    try {
+      await inst.updateGeoFiles(proxyPort: _downloadProxy);
+      logs.log(LogLevel.info, 'core', 'geo files updated');
+      _say('Geo files updated');
+      if (isConnected) await reconnect();
+    } catch (e) {
+      logs.log(LogLevel.error, 'core', 'geo update failed: $e');
+      _say('Could not update geo files: $e');
+    } finally {
+      updatingGeo = false;
+      notifyListeners();
+    }
+  }
+
+  // ------------------------------------------------------------- persist
+
+  StoredState _snapshot() => StoredState(
+    subscriptions: _subscriptions,
+    servers: _servers,
+    selectedId: _selectedId,
+    userGeo: userGeo,
+  );
+
+  void _persist() => _storage.save(_snapshot);
+
+  @override
+  void dispose() {
+    _closing = true;
+    unawaited(_latencyTester.close());
+    _clock?.cancel();
+    _settingsDebounce?.cancel();
+    for (final s in _subs) {
+      s.cancel();
+    }
+    settings.removeListener(_onSettingsChanged);
+    logs.dispose();
+    settings.dispose();
+    _messages.close();
+    super.dispose();
+  }
+}

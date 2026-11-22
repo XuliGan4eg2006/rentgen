@@ -1,0 +1,545 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+
+import '../../models/server.dart';
+import '../../state/app_controller.dart';
+import '../../theme/tokens.dart';
+import 'app_icon.dart';
+import 'controls.dart';
+import 'glass.dart';
+import 'toast.dart';
+
+Future<T?> _show<T>(BuildContext context, Widget child) => showGeneralDialog<T>(
+  context: context,
+  barrierDismissible: true,
+  barrierLabel: 'Dismiss',
+  barrierColor: Colors.black.withValues(alpha: 0.45),
+  transitionDuration: const Duration(milliseconds: 180),
+  pageBuilder: (context, _, _) => Center(child: child),
+  transitionBuilder: (context, a, _, child) {
+    final c = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
+    return FadeTransition(
+      opacity: c,
+      child: ScaleTransition(
+        scale: Tween(begin: 0.96, end: 1.0).animate(c),
+        child: child,
+      ),
+    );
+  },
+);
+
+class _DialogFrame extends StatelessWidget {
+  const _DialogFrame({required this.child, this.width = 360});
+  final Widget child;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      type: MaterialType.transparency,
+      child: SizedBox(
+        width: width,
+        child: Glass(
+          color: const Color(0xF7141B1C),
+          borderColor: AppColors.outlineStrong,
+          padding: const EdgeInsets.all(20),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+Future<bool> confirmDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String confirmLabel,
+  bool destructive = false,
+}) async {
+  final r = await _show<bool>(
+    context,
+    _DialogFrame(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            message,
+            style: const TextStyle(
+              fontSize: 13,
+              color: AppColors.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 20),
+          Builder(
+            builder: (context) => Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                SmallButton(
+                  label: 'Cancel',
+                  onTap: () => Navigator.pop(context, false),
+                ),
+                const SizedBox(width: 8),
+                Hoverable(
+                  onTap: () => Navigator.pop(context, true),
+                  builder: (context, hover, _) {
+                    final c = destructive
+                        ? AppColors2.error
+                        : AppColors.primary;
+                    return AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      height: 30,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: c.withValues(alpha: hover ? 0.28 : 0.18),
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(color: c.withValues(alpha: 0.6)),
+                      ),
+                      child: Text(
+                        confirmLabel,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: c,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+  return r ?? false;
+}
+
+Future<void> showQrDialog(BuildContext context, Server server) {
+  final link = server.shareLink;
+  if (link == null) {
+    showToast(context, 'This ${server.protocol} config has no share-link form');
+    return Future.value();
+  }
+  return _show<void>(
+    context,
+    _DialogFrame(
+      width: 320,
+      child: Builder(
+        builder: (context) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    server.name,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Hoverable(
+                  onTap: () => Navigator.pop(context),
+                  builder: (context, hover, _) => AppIcon(
+                    AppIcons.close,
+                    size: 16,
+                    color: hover ? AppColors.onSurface : AppColors.label,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                server.stack,
+                style: const TextStyle(fontSize: 12, color: AppColors.label),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: QrImageView(
+                data: link,
+                size: 232,
+                padding: EdgeInsets.zero,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              link,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: kMono.copyWith(fontSize: 11, color: AppColors.label),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: IconLabelButton(
+                icon: AppIcons.copy,
+                label: 'Copy link',
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: link));
+                  showToast(context, 'Link copied');
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+
+/// Multi-line or single-line text input styled like the rest of the app.
+class _Field extends StatelessWidget {
+  const _Field({
+    required this.controller,
+    required this.hint,
+    this.mono = false,
+    this.maxLines = 1,
+    this.autofocus = false,
+    this.onSubmitted,
+  });
+
+  final TextEditingController controller;
+  final String hint;
+  final bool mono;
+  final int maxLines;
+  final bool autofocus;
+  final VoidCallback? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: AppColors2.fieldBg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.outline),
+      ),
+      child: TextField(
+        controller: controller,
+        autofocus: autofocus,
+        maxLines: maxLines,
+        minLines: maxLines > 1 ? maxLines : 1,
+        onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
+        style: (mono ? kMono : const TextStyle()).copyWith(fontSize: mono ? 12 : 13, color: AppColors.onSurface),
+        cursorColor: AppColors.primary,
+        decoration: InputDecoration.collapsed(
+          hintText: hint,
+          hintStyle: const TextStyle(fontSize: 13, color: AppColors.sectionLabel),
+        ),
+      ),
+    );
+  }
+}
+
+class _PrimaryAction extends StatelessWidget {
+  const _PrimaryAction({required this.label, required this.onTap, this.busy = false});
+  final String label;
+  final VoidCallback? onTap;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    return Hoverable(
+      onTap: busy ? null : onTap,
+      builder: (context, hover, _) => AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: hover ? const Color(0xFF9ADCEC) : AppColors.primary,
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (busy) ...[
+              const SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(strokeWidth: 1.6, color: AppColors.onPrimary),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Text(label,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.onPrimary)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Widget _dialogHeader(BuildContext context, String title, {String? subtitle}) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
+            Hoverable(
+              onTap: () => Navigator.pop(context),
+              builder: (context, hover, _) =>
+                  AppIcon(AppIcons.close, size: 16, color: hover ? AppColors.onSurface : AppColors.label),
+            ),
+          ],
+        ),
+        if (subtitle != null) ...[
+          const SizedBox(height: 4),
+          Text(subtitle, style: const TextStyle(fontSize: 12, color: AppColors.label)),
+        ],
+      ],
+    );
+
+Widget _errorText(String? e) => AnimatedSize(
+      duration: const Duration(milliseconds: 150),
+      child: e == null
+          ? const SizedBox(width: double.infinity)
+          : Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(e, style: const TextStyle(fontSize: 12, color: AppColors2.error)),
+            ),
+    );
+
+Future<void> showAddSubscriptionDialog(BuildContext context, AppController app, {String? initialUrl}) {
+  return _show<void>(context, _AddSubscription(app: app, initialUrl: initialUrl));
+}
+
+class _AddSubscription extends StatefulWidget {
+  const _AddSubscription({required this.app, this.initialUrl});
+  final AppController app;
+  final String? initialUrl;
+
+  @override
+  State<_AddSubscription> createState() => _AddSubscriptionState();
+}
+
+class _AddSubscriptionState extends State<_AddSubscription> {
+  late final _url = TextEditingController(text: widget.initialUrl);
+  final _name = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _url.dispose();
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final r = await widget.app.addSubscription(_url.text, name: _name.text);
+      if (!mounted) return;
+      Navigator.pop(context);
+      showToast(context, 'Added ${r.added} server${r.added == 1 ? '' : 's'}');
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = e is FormatException ? e.message : '$e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _DialogFrame(
+      width: 440,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _dialogHeader(context, 'Add subscription',
+              subtitle: 'Share-link lists (plain or base64) and Xray JSON subscriptions are supported.'),
+          const SizedBox(height: 16),
+          _Field(controller: _url, hint: 'https://…', mono: true, autofocus: true, onSubmitted: _submit),
+          const SizedBox(height: 10),
+          _Field(controller: _name, hint: 'Name (optional — taken from the subscription)', onSubmitted: _submit),
+          _errorText(_error),
+          const SizedBox(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              SmallButton(label: 'Cancel', onTap: () => Navigator.pop(context)),
+              const SizedBox(width: 8),
+              _PrimaryAction(label: _busy ? 'Loading…' : 'Add', busy: _busy, onTap: _submit),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> showPasteServersDialog(BuildContext context, AppController app) {
+  return _show<void>(context, _PasteServers(app: app));
+}
+
+class _PasteServers extends StatefulWidget {
+  const _PasteServers({required this.app});
+  final AppController app;
+
+  @override
+  State<_PasteServers> createState() => _PasteServersState();
+}
+
+class _PasteServersState extends State<_PasteServers> {
+  final _text = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    try {
+      final r = widget.app.importText(_text.text);
+      if (r.added == 0) {
+        setState(() => _error = r.skipped.isNotEmpty ? r.skipped.first : 'No share links or Xray configs found');
+        return;
+      }
+      Navigator.pop(context);
+      showToast(context,
+          'Imported ${r.added} server${r.added == 1 ? '' : 's'}${r.skipped.isEmpty ? '' : ' · ${r.skipped.length} skipped'}');
+    } on FormatException catch (e) {
+      setState(() => _error = 'Invalid JSON: ${e.message}');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _DialogFrame(
+      width: 560,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _dialogHeader(context, 'Add servers',
+              subtitle: 'Paste share links (one per line) or an Xray JSON config.'),
+          const SizedBox(height: 16),
+          _Field(controller: _text, hint: 'vless://…', mono: true, maxLines: 12, autofocus: true),
+          _errorText(_error),
+          const SizedBox(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              SmallButton(label: 'Cancel', onTap: () => Navigator.pop(context)),
+              const SizedBox(width: 8),
+              _PrimaryAction(label: 'Import', onTap: _submit),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> showConfigEditor(BuildContext context, AppController app, Server server) {
+  return _show<void>(context, _ConfigEditor(app: app, server: server));
+}
+
+class _ConfigEditor extends StatefulWidget {
+  const _ConfigEditor({required this.app, required this.server});
+  final AppController app;
+  final Server server;
+
+  @override
+  State<_ConfigEditor> createState() => _ConfigEditorState();
+}
+
+class _ConfigEditorState extends State<_ConfigEditor> {
+  late final _text = TextEditingController(text: widget.server.prettyConfig());
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _error = null;
+      _busy = true;
+    });
+    try {
+      await widget.app.updateServerConfig(widget.server.id, _text.text);
+      if (!mounted) return;
+      Navigator.pop(context);
+      showToast(context, 'Saved ${widget.server.name}');
+    } on FormatException catch (e) {
+      setState(() {
+        _busy = false;
+        _error = 'Invalid JSON: ${e.message}';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.server;
+    final size = MediaQuery.sizeOf(context);
+    return _DialogFrame(
+      width: (size.width - 80).clamp(400, 760),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _dialogHeader(
+            context,
+            'Edit ${s.name}',
+            subtitle: s.kind == ServerKind.json
+                ? 'Full Xray config. Inbound ports, logging and stats are set by the app when connecting.'
+                : 'Xray outbound. Routing and DNS come from Settings.'
+                    '${s.subscriptionId != null ? ' Edits are replaced on the next subscription update.' : ''}',
+          ),
+          const SizedBox(height: 16),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: (size.height - 260).clamp(200, 640)),
+            child: SingleChildScrollView(
+              child: _Field(controller: _text, hint: '{ }', mono: true, maxLines: 24),
+            ),
+          ),
+          _errorText(_error),
+          const SizedBox(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              SmallButton(label: 'Cancel', onTap: () => Navigator.pop(context)),
+              const SizedBox(width: 8),
+              _PrimaryAction(label: 'Save', busy: _busy, onTap: _save),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

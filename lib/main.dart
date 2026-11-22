@@ -1,0 +1,33 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'core/paths.dart';
+import 'state/app_controller.dart';
+import 'theme/tokens.dart';
+import 'ui/shell/app_shell.dart';
+import 'ui/shell/window_chrome.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final paths = await AppPaths.get();
+  final app = AppController(paths: paths);
+  runApp(RentgenApp(app: app));
+  unawaited(app.init(onShowWindow: WindowChrome.show));
+}
+
+class RentgenApp extends StatelessWidget {
+  const RentgenApp({super.key, required this.app});
+  final AppController app;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Rentgen',
+      debugShowCheckedModeBanner: false,
+      theme: buildTheme(),
+      themeMode: ThemeMode.dark,
+      home: AppShell(app: app),
+    );
+  }
+}

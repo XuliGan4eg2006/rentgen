@@ -1,0 +1,322 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../models/log_entry.dart';
+import '../../state/app_controller.dart';
+import '../../theme/tokens.dart';
+import '../widgets/app_icon.dart';
+import '../widgets/controls.dart';
+import '../widgets/toast.dart';
+import '../widgets/toolbar.dart';
+
+Color levelColor(LogLevel l) => switch (l) {
+  LogLevel.debug => AppColors.disabledPin,
+  LogLevel.info => AppColors.primary,
+  LogLevel.warning => AppColors2.warning,
+  LogLevel.error => AppColors2.error,
+};
+
+String _thousands(int n) =>
+    n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+
+String _plural(int n, String word) => '$n $word${n == 1 ? '' : 's'}';
+
+class LogsScreen extends StatefulWidget {
+  const LogsScreen({super.key, required this.app});
+  final AppController app;
+
+  @override
+  State<LogsScreen> createState() => _LogsScreenState();
+}
+
+class _LogsScreenState extends State<LogsScreen> {
+  LogSource _source = LogSource.core;
+  LogLevel _minLevel = LogLevel.info;
+  String _query = '';
+
+  /// When paused, only lines up to this sequence number are shown.
+  int? _pausedAt;
+
+  AppController get app => widget.app;
+
+  List<LogEntry> _visible() {
+    final q = _query.toLowerCase();
+    return [
+      for (final e in app.logs.entries)
+        if (e.source == _source &&
+            e.level.index >= _minLevel.index &&
+            (_pausedAt == null || e.seq <= _pausedAt!) &&
+            (q.isEmpty ||
+                e.message.toLowerCase().contains(q) ||
+                e.module.toLowerCase().contains(q)))
+          e,
+    ];
+  }
+
+  void _togglePause() =>
+      setState(() => _pausedAt = _pausedAt == null ? app.logs.lastSeq : null);
+
+  void _copyAll() {
+    final lines = _visible();
+    Clipboard.setData(ClipboardData(text: lines.join('\n')));
+    showToast(context, 'Copied ${_plural(lines.length, 'line')}');
+  }
+
+  Future<void> _openFolder() async {
+    final dir = app.logs.directory;
+    if (dir == null) {
+      showToast(context, 'Log file is not available on this platform');
+      return;
+    }
+    try {
+      await Process.run(Platform.isMacOS ? 'open' : 'xdg-open', [dir]);
+    } catch (_) {
+      if (mounted) showToast(context, 'Could not open $dir');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([app, app.logs]),
+      builder: (context, _) {
+        final lines = _visible();
+        final running = app.isConnected;
+        final live = running && _pausedAt == null;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            PageToolbar(
+              title: 'Logs',
+              search: SearchField(
+                hint: 'Filter',
+                width: 200,
+                onChanged: (v) => setState(() => _query = v),
+              ),
+              actions: [
+                ToolbarButton(
+                  icon: _pausedAt == null ? AppIcons.pause : AppIcons.play,
+                  tooltip: _pausedAt == null
+                      ? 'Pause live updates'
+                      : 'Resume live updates',
+                  active: _pausedAt != null,
+                  onTap: _togglePause,
+                ),
+                ToolbarButton(
+                  icon: AppIcons.copy,
+                  tooltip: 'Copy all',
+                  onTap: _copyAll,
+                ),
+                ToolbarButton(
+                  icon: AppIcons.folder,
+                  tooltip: 'Open log folder',
+                  onTap: _openFolder,
+                ),
+                ToolbarButton(
+                  icon: AppIcons.trash,
+                  tooltip: 'Clear log',
+                  onTap: app.logs.clear,
+                ),
+              ],
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Wrap(
+                            spacing: 12,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Segmented<LogSource>(
+                                values: LogSource.values,
+                                selected: _source,
+                                label: (s) => s.label,
+                                onChanged: (s) => setState(() => _source = s),
+                              ),
+                              Segmented<LogLevel>(
+                                values: LogLevel.values,
+                                selected: _minLevel,
+                                label: (l) => switch (l) {
+                                  LogLevel.debug => 'Debug',
+                                  LogLevel.info => 'Info',
+                                  LogLevel.warning => 'Warning',
+                                  LogLevel.error => 'Error',
+                                },
+                                onChanged: (l) => setState(() => _minLevel = l),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        _LiveBadge(live: live, paused: _pausedAt != null),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Expanded(child: _Console(lines: lines)),
+                    const SizedBox(height: 12),
+                    DefaultTextStyle(
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.label,
+                      ),
+                      child: Row(
+                        children: [
+                          Text(
+                            running
+                                ? 'Xray-core running · PID ${app.corePid ?? '—'}'
+                                : 'Xray-core stopped',
+                          ),
+                          const SizedBox(width: 16),
+                          Text('${_thousands(app.logs.totalLines)} lines'),
+                          const SizedBox(width: 16),
+                          Text(
+                            '${_plural(app.logs.warnings, 'warning')} · ${_plural(app.logs.errors, 'error')}',
+                          ),
+                          const Spacer(),
+                          Flexible(
+                            child: Text(
+                              app.logs.displayPath,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _LiveBadge extends StatelessWidget {
+  const _LiveBadge({required this.live, required this.paused});
+  final bool live;
+  final bool paused;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          StatusDot(on: live),
+          const SizedBox(width: 8),
+          Text(
+            paused ? 'Paused' : (live ? 'Live' : 'Idle'),
+            style: const TextStyle(fontSize: 12, color: AppColors.label),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Console extends StatelessWidget {
+  const _Console({required this.lines});
+  final List<LogEntry> lines;
+
+  @override
+  Widget build(BuildContext context) {
+    final mono = kMono.copyWith(fontSize: 12, height: 18 / 12);
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: AppColors2.consoleBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.sidebarBorder),
+      ),
+      child: lines.isEmpty
+          ? const Center(
+              child: Text(
+                'No log lines yet',
+                style: TextStyle(fontSize: 13, color: AppColors.label),
+              ),
+            )
+          : SelectionArea(
+              // reverse: newest line sits at the bottom and stays in view.
+              child: ListView.builder(
+                reverse: true,
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                itemExtent: 24,
+                itemCount: lines.length,
+                itemBuilder: (context, i) {
+                  final e = lines[lines.length - 1 - i];
+                  final c = levelColor(e.level);
+                  return Container(
+                    color: e.level == LogLevel.error
+                        ? AppColors2.error.withValues(alpha: 0.06)
+                        : null,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 3,
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          e.timeLabel,
+                          style: mono.copyWith(color: AppColors2.logTime),
+                        ),
+                        const SizedBox(width: 12),
+                        Container(
+                          width: 64,
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(vertical: 1),
+                          decoration: BoxDecoration(
+                            color: c.withValues(
+                              alpha: e.level == LogLevel.info ? 0.12 : 0.14,
+                            ),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            e.level.tag,
+                            style: mono.copyWith(
+                              fontSize: 11,
+                              height: 16 / 11,
+                              color: c,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        SizedBox(
+                          width: 84,
+                          child: Text(
+                            e.module,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: mono.copyWith(color: AppColors2.logModule),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            e.message,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: mono.copyWith(color: AppColors.onSurface),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+    );
+  }
+}
