@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/proxy_core.dart';
 import '../../models/server.dart';
+import '../../models/server_sort.dart';
 import '../../state/app_controller.dart';
 import '../../theme/tokens.dart';
 import '../widgets/app_icon.dart';
@@ -165,48 +166,41 @@ class CountryAvatar extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppRadii.avatar * size / 40),
       ),
       child: code == null
-          ? AppIcon(AppIcons.globe, size: 18 * size / 40, color: AppColors.onPrimaryContainer)
+          ? AppIcon(
+              AppIcons.globe,
+              size: 18 * size / 40,
+              color: AppColors.onPrimaryContainer,
+            )
           : Text(
-        code!,
-        style: TextStyle(
-          fontSize: 14 * size / 40,
-          fontWeight: FontWeight.w700,
-          color: AppColors.onPrimaryContainer,
-        ),
-      ),
+              code!,
+              style: TextStyle(
+                fontSize: 14 * size / 40,
+                fontWeight: FontWeight.w700,
+                color: AppColors.onPrimaryContainer,
+              ),
+            ),
     );
   }
 }
 
 class PingChip extends StatelessWidget {
-  const PingChip({super.key, required this.server, this.testing = false});
+  const PingChip({
+    super.key,
+    required this.server,
+    this.status = PingStatus.idle,
+  });
   final Server server;
-  final bool testing;
+  final PingStatus status;
 
   @override
-  Widget build(BuildContext context) {
-    final color = pingColorFor(server);
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 200),
-      opacity: testing ? 0.45 : 1,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          border: Border.all(color: AppColors.outlineStrong),
-          borderRadius: BorderRadius.circular(AppRadii.chip),
-        ),
-        child: Text(
-          pingLabel(server),
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
-            color: color,
-            fontFeatures: kTabular,
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    decoration: BoxDecoration(
+      border: Border.all(color: AppColors.outlineStrong),
+      borderRadius: BorderRadius.circular(AppRadii.chip),
+    ),
+    child: PingIndicator(server: server, status: status, fontSize: 12),
+  );
 }
 
 class ServerPicker extends StatefulWidget {
@@ -220,6 +214,7 @@ class ServerPicker extends StatefulWidget {
 class _ServerPickerState extends State<ServerPicker> {
   final _link = LayerLink();
   final _menu = OverlayPortalController();
+  ServerSort _sort = ServerSort.original;
 
   @override
   Widget build(BuildContext context) {
@@ -234,6 +229,8 @@ class _ServerPickerState extends State<ServerPicker> {
           app: app,
           anchorWidth: _anchorWidth(),
           onClose: _menu.hide,
+          sort: _sort,
+          onSortChanged: (sort) => setState(() => _sort = sort),
         ),
         child: Semantics(
           button: true,
@@ -280,7 +277,7 @@ class _ServerPickerState extends State<ServerPicker> {
                     ),
                   ),
                   const SizedBox(width: 14),
-                  PingChip(server: s, testing: app.testingLatency),
+                  PingChip(server: s, status: app.pingStatus(s.id)),
                   const SizedBox(width: 14),
                   AnimatedRotation(
                     turns: _menu.isShowing ? 0.5 : 0,

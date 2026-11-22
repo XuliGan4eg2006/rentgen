@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../models/server.dart';
+import '../../models/server_sort.dart';
 import '../../state/app_controller.dart';
 import '../../theme/tokens.dart';
 import '../actions.dart';
@@ -10,6 +11,7 @@ import '../widgets/controls.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/toast.dart';
 import '../widgets/toolbar.dart';
+import '../widgets/ping.dart';
 import 'server_details.dart';
 import 'server_table.dart';
 
@@ -34,33 +36,41 @@ class _ServersScreenState extends State<ServersScreen> {
   /// 'all', 'fav', 'manual' or a subscription id.
   String _filter = 'all';
   String _query = '';
+  ServerSort _sort = ServerSort.original;
   String? _inspectedId;
 
   AppController get app => widget.app;
 
-  Server? get _inspected => (_inspectedId == null ? null : app.byId(_inspectedId!)) ?? app.selected;
+  Server? get _inspected =>
+      (_inspectedId == null ? null : app.byId(_inspectedId!)) ?? app.selected;
 
   bool _inFilter(Server s, String f) => switch (f) {
-        'all' => true,
-        'fav' => s.favorite,
-        'manual' => s.subscriptionId == null,
-        _ => s.subscriptionId == f,
-      };
+    'all' => true,
+    'fav' => s.favorite,
+    'manual' => s.subscriptionId == null,
+    _ => s.subscriptionId == f,
+  };
 
   bool _matches(Server s) {
     if (!_inFilter(s, _filter)) return false;
     if (_query.isEmpty) return true;
     final q = _query.toLowerCase();
-    return [s.name, s.countryCode ?? '', s.protocol, s.transport, s.security, s.address]
-        .any((f) => f.toLowerCase().contains(q));
+    return [
+      s.name,
+      s.countryCode ?? '',
+      s.protocol,
+      s.transport,
+      s.security,
+      s.address,
+    ].any((f) => f.toLowerCase().contains(q));
   }
 
   List<String> get _filters => [
-        'all',
-        'fav',
-        for (final sub in app.subscriptions) sub.id,
-        if (app.servers.any((s) => s.subscriptionId == null)) 'manual',
-      ];
+    'all',
+    'fav',
+    for (final sub in app.subscriptions) sub.id,
+    if (app.servers.any((s) => s.subscriptionId == null)) 'manual',
+  ];
 
   String _filterLabel(String f) {
     final name = switch (f) {
@@ -115,7 +125,7 @@ class _ServersScreenState extends State<ServersScreen> {
       listenable: app,
       builder: (context, _) {
         if (!_filters.contains(_filter)) _filter = 'all';
-        final rows = app.servers.where(_matches).toList();
+        final rows = _sort.apply(app.servers.where(_matches));
         final inspected = _inspected;
         final sub = app.subscriptionById(_filter);
 
@@ -143,8 +153,8 @@ class _ServersScreenState extends State<ServersScreen> {
 
         final info = sub == null
             ? (app.subscriptions.length == 1
-                ? '${app.subscriptions.first.name} updated ${agoLabel(app.subscriptions.first.updatedAt)}'
-                : '')
+                  ? '${app.subscriptions.first.name} updated ${agoLabel(app.subscriptions.first.updatedAt)}'
+                  : '')
             : '${sub.lastError != null ? '⚠ ' : ''}updated ${agoLabel(sub.updatedAt)}';
 
         return Column(
@@ -152,14 +162,26 @@ class _ServersScreenState extends State<ServersScreen> {
           children: [
             PageToolbar(
               title: 'Servers',
-              search: SearchField(hint: 'Search servers', onChanged: (v) => setState(() => _query = v)),
+              search: SearchField(
+                hint: 'Search servers',
+                onChanged: (v) => setState(() => _query = v),
+              ),
               actions: [
+                if (app.testingLatency)
+                  PingProgress(
+                    completed: app.latencyCompleted,
+                    total: app.latencyTotal,
+                  ),
                 ToolbarButton(
-                  icon: AppIcons.bolt,
-                  tooltip: 'Test latency of all servers',
-                  busy: app.testingLatency,
+                  icon: app.testingLatency ? AppIcons.stop : AppIcons.bolt,
+                  tooltip: app.testingLatency
+                      ? 'Stop ping checks'
+                      : 'Test latency of all servers',
+                  busy: app.stoppingLatency,
                   busyEffect: BusyEffect.pulse,
-                  onTap: app.servers.isEmpty ? null : app.testLatency,
+                  onTap: app.testingLatency
+                      ? app.stopLatency
+                      : (app.servers.isEmpty ? null : app.testLatency),
                 ),
                 ToolbarButton(
                   icon: AppIcons.refresh,
@@ -196,124 +218,167 @@ class _ServersScreenState extends State<ServersScreen> {
               ],
             ),
             Expanded(
-              child: LayoutBuilder(builder: (context, c) {
-                final filters = Row(
-                  children: [
-                    Flexible(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Segmented<String>(
-                          values: _filters,
-                          selected: _filter,
-                          label: _filterLabel,
-                          onChanged: (f) => setState(() => _filter = f),
+              child: LayoutBuilder(
+                builder: (context, c) {
+                  final filters = Row(
+                    children: [
+                      Flexible(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Segmented<String>(
+                            values: _filters,
+                            selected: _filter,
+                            label: _filterLabel,
+                            onChanged: (f) => setState(() => _filter = f),
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    if (info.isNotEmpty)
-                      Tooltip(
-                        message: sub?.lastError ?? '',
-                        child: Text(info, style: const TextStyle(fontSize: 12, color: AppColors.label)),
+                      const SizedBox(width: 12),
+                      PopupSelect<ServerSort>(
+                        values: ServerSort.values,
+                        selected: _sort,
+                        label: (sort) => sort.label,
+                        onChanged: (sort) => setState(() => _sort = sort),
                       ),
-                    if (sub != null) ...[
-                      const SizedBox(width: 6),
-                      AppMenu(
-                        alignRight: true,
-                        items: [
-                          AppMenuItem(
-                            label: 'Update now',
-                            icon: AppIcons.refresh,
-                            onTap: () => app.updateSubscription(sub.id),
+                      const SizedBox(width: 12),
+                      if (info.isNotEmpty)
+                        Flexible(
+                          child: Tooltip(
+                            message: sub?.lastError ?? info,
+                            child: Text(
+                              info,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.label,
+                              ),
+                            ),
                           ),
-                          AppMenuItem(
-                            label: 'Copy URL',
-                            icon: AppIcons.copy,
-                            onTap: () {
-                              Clipboard.setData(ClipboardData(text: sub.url));
-                              showToast(context, 'Subscription URL copied');
-                            },
-                          ),
-                          AppMenuItem(
-                            label: 'Remove subscription',
-                            icon: AppIcons.trash,
-                            destructive: true,
-                            onTap: () => removeSubscription(sub),
-                          ),
-                        ],
-                        builder: (context, open, toggle) => ToolbarButton(
-                          icon: AppIcons.more,
-                          tooltip: 'Subscription actions',
-                          active: open,
-                          onTap: toggle,
                         ),
-                      ),
-                    ],
-                  ],
-                );
-
-                if (app.servers.isEmpty) {
-                  return Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('No servers yet', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                        const SizedBox(height: 6),
-                        const Text('Add a subscription or paste share links / Xray JSON.',
-                            style: TextStyle(fontSize: 13, color: AppColors.label)),
-                        const SizedBox(height: 16),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            SmallButton(label: 'Add servers…', onTap: () => showPasteServersDialog(context, app)),
-                            const SizedBox(width: 8),
-                            SmallButton(
-                                label: 'Add subscription…', onTap: () => showAddSubscriptionDialog(context, app)),
+                      if (sub != null) ...[
+                        const SizedBox(width: 6),
+                        AppMenu(
+                          alignRight: true,
+                          items: [
+                            AppMenuItem(
+                              label: 'Update now',
+                              icon: AppIcons.refresh,
+                              onTap: () => app.updateSubscription(sub.id),
+                            ),
+                            AppMenuItem(
+                              label: 'Copy URL',
+                              icon: AppIcons.copy,
+                              onTap: () {
+                                Clipboard.setData(ClipboardData(text: sub.url));
+                                showToast(context, 'Subscription URL copied');
+                              },
+                            ),
+                            AppMenuItem(
+                              label: 'Remove subscription',
+                              icon: AppIcons.trash,
+                              destructive: true,
+                              onTap: () => removeSubscription(sub),
+                            ),
                           ],
+                          builder: (context, open, toggle) => ToolbarButton(
+                            icon: AppIcons.more,
+                            tooltip: 'Subscription actions',
+                            active: open,
+                            onTap: toggle,
+                          ),
                         ),
                       ],
-                    ),
+                    ],
                   );
-                }
 
-                if (c.maxWidth >= 820) {
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                  if (app.servers.isEmpty) {
+                    return Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'No servers yet',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Add a subscription or paste share links / Xray JSON.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: AppColors.label,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              filters,
-                              const SizedBox(height: 12),
-                              Flexible(child: table),
+                              SmallButton(
+                                label: 'Add servers…',
+                                onTap: () =>
+                                    showPasteServersDialog(context, app),
+                              ),
+                              const SizedBox(width: 8),
+                              SmallButton(
+                                label: 'Add subscription…',
+                                onTap: () =>
+                                    showAddSubscriptionDialog(context, app),
+                              ),
                             ],
                           ),
-                        ),
+                        ],
+                      ),
+                    );
+                  }
+
+                  if (c.maxWidth >= 820) {
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                filters,
+                                const SizedBox(height: 12),
+                                Flexible(child: table),
+                              ],
+                            ),
+                          ),
+                          if (details != null) ...[
+                            const SizedBox(width: 16),
+                            SizedBox(
+                              width: 280,
+                              child: SingleChildScrollView(child: details),
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  }
+                  // Narrow: details move under the table; the table scrolls sideways.
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        filters,
+                        const SizedBox(height: 12),
+                        table,
                         if (details != null) ...[
-                          const SizedBox(width: 16),
-                          SizedBox(width: 280, child: SingleChildScrollView(child: details)),
+                          const SizedBox(height: 16),
+                          details,
                         ],
                       ],
                     ),
                   );
-                }
-                // Narrow: details move under the table; the table scrolls sideways.
-                return SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      filters,
-                      const SizedBox(height: 12),
-                      table,
-                      if (details != null) ...[const SizedBox(height: 16), details],
-                    ],
-                  ),
-                );
-              }),
+                },
+              ),
             ),
           ],
         );

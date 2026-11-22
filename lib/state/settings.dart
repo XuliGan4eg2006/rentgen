@@ -59,6 +59,16 @@ class SettingsStore extends ChangeNotifier {
   String directDns = 'localhost';
   bool fakeDns = false;
 
+  int pingConcurrency = 4;
+  int pingTimeoutSeconds = 8;
+  int pingAttempts = 2;
+
+  void _validatePingSettings() {
+    pingConcurrency = pingConcurrency.clamp(1, 32);
+    pingTimeoutSeconds = pingTimeoutSeconds.clamp(1, 60);
+    pingAttempts = pingAttempts.clamp(1, 10);
+  }
+
   int socksPort = 10808;
   int httpPort = 10809;
   bool allowLan = false;
@@ -95,6 +105,10 @@ class SettingsStore extends ChangeNotifier {
     remoteDns = p.getString('remoteDns') ?? remoteDns;
     directDns = p.getString('directDns') ?? directDns;
     fakeDns = p.getBool('fakeDns') ?? fakeDns;
+    pingConcurrency = p.getInt('pingConcurrency') ?? pingConcurrency;
+    pingTimeoutSeconds = p.getInt('pingTimeoutSeconds') ?? pingTimeoutSeconds;
+    pingAttempts = p.getInt('pingAttempts') ?? pingAttempts;
+    _validatePingSettings();
     socksPort = p.getInt('socksPort') ?? socksPort;
     httpPort = p.getInt('httpPort') ?? httpPort;
     allowLan = p.getBool('allowLan') ?? allowLan;
@@ -107,6 +121,7 @@ class SettingsStore extends ChangeNotifier {
   /// Applies [change] and persists every field.
   void update(void Function(SettingsStore s) change) {
     change(this);
+    _validatePingSettings();
     notifyListeners();
     final p = _prefs;
     if (p == null) return;
@@ -120,6 +135,9 @@ class SettingsStore extends ChangeNotifier {
       ..setString('remoteDns', remoteDns)
       ..setString('directDns', directDns)
       ..setBool('fakeDns', fakeDns)
+      ..setInt('pingConcurrency', pingConcurrency)
+      ..setInt('pingTimeoutSeconds', pingTimeoutSeconds)
+      ..setInt('pingAttempts', pingAttempts)
       ..setInt('socksPort', socksPort)
       ..setInt('httpPort', httpPort)
       ..setBool('allowLan', allowLan)

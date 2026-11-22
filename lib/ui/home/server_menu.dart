@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../models/server_sort.dart';
 import '../../state/app_controller.dart';
 import '../../theme/tokens.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/controls.dart';
 import '../widgets/glass.dart';
 import '../widgets/toolbar.dart';
 import 'bottom_row.dart';
@@ -16,12 +18,16 @@ class ServerMenu extends StatefulWidget {
     required this.app,
     required this.anchorWidth,
     required this.onClose,
+    required this.sort,
+    required this.onSortChanged,
   });
 
   final LayerLink link;
   final AppController app;
   final double anchorWidth;
   final VoidCallback onClose;
+  final ServerSort sort;
+  final ValueChanged<ServerSort> onSortChanged;
 
   @override
   State<ServerMenu> createState() => _ServerMenuState();
@@ -96,14 +102,17 @@ class _ServerMenuState extends State<ServerMenu>
   Widget _list() {
     final app = widget.app;
     final q = _query.toLowerCase();
-    final items = q.isEmpty
+    final matching = q.isEmpty
         ? app.servers
         : app.servers
-            .where((s) =>
-                s.name.toLowerCase().contains(q) ||
-                s.protocol.toLowerCase().contains(q) ||
-                app.sourceName(s).toLowerCase().contains(q))
-            .toList();
+              .where(
+                (s) =>
+                    s.name.toLowerCase().contains(q) ||
+                    s.protocol.toLowerCase().contains(q) ||
+                    app.sourceName(s).toLowerCase().contains(q),
+              )
+              .toList();
+    final items = widget.sort.apply(matching);
     final selectedId = app.selected?.id;
     return Glass(
       color: const Color(0xF2141B1C),
@@ -117,7 +126,29 @@ class _ServerMenuState extends State<ServerMenu>
             padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
             child: Row(
               children: [
-                SearchField(hint: 'Search ${app.servers.length} servers', width: 10000, onChanged: (v) => setState(() => _query = v)),
+                SearchField(
+                  hint: 'Search ${app.servers.length} servers',
+                  width: 10000,
+                  onChanged: (v) => setState(() => _query = v),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+            child: Row(
+              children: [
+                const Text(
+                  'Sort by',
+                  style: TextStyle(fontSize: 12, color: AppColors.label),
+                ),
+                const SizedBox(width: 8),
+                PopupSelect<ServerSort>(
+                  values: ServerSort.values,
+                  selected: widget.sort,
+                  label: (sort) => sort.label,
+                  onChanged: widget.onSortChanged,
+                ),
               ],
             ),
           ),
@@ -126,7 +157,10 @@ class _ServerMenuState extends State<ServerMenu>
             child: items.isEmpty
                 ? const Padding(
                     padding: EdgeInsets.all(20),
-                    child: Text('No servers match', style: TextStyle(fontSize: 13, color: AppColors.label)),
+                    child: Text(
+                      'No servers match',
+                      style: TextStyle(fontSize: 13, color: AppColors.label),
+                    ),
                   )
                 : ListView.builder(
                     shrinkWrap: true,
@@ -136,6 +170,7 @@ class _ServerMenuState extends State<ServerMenu>
                     itemBuilder: (context, i) {
                       final s = items[i];
                       return Hoverable(
+                        key: ValueKey(s.id),
                         onTap: () {
                           app.selectServer(s.id);
                           _close();
@@ -149,8 +184,8 @@ class _ServerMenuState extends State<ServerMenu>
                               color: selected
                                   ? AppColors.primary.withValues(alpha: 0.14)
                                   : hover
-                                      ? Colors.white.withValues(alpha: 0.05)
-                                      : Colors.transparent,
+                                  ? Colors.white.withValues(alpha: 0.05)
+                                  : Colors.transparent,
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Row(
@@ -160,7 +195,8 @@ class _ServerMenuState extends State<ServerMenu>
                                 Expanded(
                                   child: Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         s.shortName,
@@ -169,26 +205,38 @@ class _ServerMenuState extends State<ServerMenu>
                                         style: TextStyle(
                                           fontSize: 13,
                                           fontWeight: FontWeight.w500,
-                                          color: selected ? AppColors.onPrimaryContainer : AppColors.onSurface,
+                                          color: selected
+                                              ? AppColors.onPrimaryContainer
+                                              : AppColors.onSurface,
                                         ),
                                       ),
                                       Text(
                                         '${s.stack} · ${app.sourceName(s)}',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(fontSize: 11, color: AppColors.label),
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: AppColors.label,
+                                        ),
                                       ),
                                     ],
                                   ),
                                 ),
                                 const SizedBox(width: 8),
-                                PingChip(server: s, testing: app.testingLatency),
+                                PingChip(
+                                  server: s,
+                                  status: app.pingStatus(s.id),
+                                ),
                                 SizedBox(
                                   width: 28,
                                   child: selected
                                       ? const Align(
                                           alignment: Alignment.centerRight,
-                                          child: AppIcon(AppIcons.check, size: 16, color: AppColors.primary),
+                                          child: AppIcon(
+                                            AppIcons.check,
+                                            size: 16,
+                                            color: AppColors.primary,
+                                          ),
                                         )
                                       : null,
                                 ),

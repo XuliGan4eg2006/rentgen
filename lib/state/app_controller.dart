@@ -197,6 +197,10 @@ class AppController extends ChangeNotifier {
   TrafficSample? get traffic => isConnected ? _traffic : null;
 
   bool testingLatency = false;
+  final _pingStates = <String, PingStatus>{};
+  int latencyCompleted = 0;
+  int latencyTotal = 0;
+  PingStatus pingStatus(String id) => _pingStates[id] ?? PingStatus.idle;
   bool updatingSubscriptions = false;
 
   /// Installed Xray-core version, null if missing.
@@ -387,7 +391,7 @@ class AppController extends ChangeNotifier {
   /// Called before the app quits: restore the system proxy and stop xray.
   Future<void> shutdown() async {
     _closing = true;
-    await _latencyTester.close();
+    await _latencyTester?.close();
     if (_status == ConnectionStatus.connected || _core.isRunning) {
       await _teardown();
       _status = ConnectionStatus.disconnected;
@@ -715,38 +719,70 @@ class AppController extends ChangeNotifier {
     _syncTray();
   }
 
-  final _latencyTester = LatencyTester();
+  LatencyTester? _latencyTester;
+  bool stoppingLatency = false;
+
+  Future<void> stopLatency() async {
+    final tester = _latencyTester;
+    if (tester == null || stoppingLatency) return;
+    stoppingLatency = true;
+    notifyListeners();
+    try {
+      await tester.close();
+    } finally {
+      stoppingLatency = false;
+      if (!_closing) notifyListeners();
+    }
+  }
+
   bool _closing = false;
 
   /// Tests real requests through each profile, including its proxy chain.
   Future<void> testLatency([List<String>? ids]) async {
-    if (_closing || testingLatency || _servers.isEmpty) return;
+    if (_closing || testingLatency || stoppingLatency || _servers.isEmpty) {
+      return;
+    }
     final probePaths = paths;
     if (probePaths == null || !File(probePaths.xrayBinary).existsSync()) {
       _say('Install Xray-core before testing latency');
       return;
     }
-    testingLatency = true;
-    notifyListeners();
     final targets = _servers
         .where((s) => ids == null || ids.contains(s.id))
         .toList();
+    if (targets.isEmpty) return;
+    final tester = LatencyTester(
+      timeout: Duration(seconds: settings.pingTimeoutSeconds),
+      attempts: settings.pingAttempts,
+    );
+    _latencyTester = tester;
+    final concurrency = settings.pingConcurrency;
+    latencyCompleted = 0;
+    latencyTotal = targets.length;
+    _pingStates.clear();
+    _pingStates.addEntries(
+      targets.map((s) => MapEntry(s.id, PingStatus.queued)),
+    );
+    testingLatency = true;
+    notifyListeners();
     var failed = 0;
     try {
       await runPool<void>([
         for (final target in targets)
           () async {
-            if (_closing) return;
+            if (_closing || tester.isCancelled) return;
+            _pingStates[target.id] = PingStatus.testing;
+            notifyListeners();
             int? ms;
             try {
-              ms = await _latencyTester.probe(target, probePaths);
+              ms = await tester.probe(target, probePaths);
             } catch (error) {
               failed++;
-              if (!_closing) {
+              if (!_closing && !tester.isCancelled) {
                 logs.log(LogLevel.warning, 'latency', '${target.name}: $error');
               }
             }
-            if (_closing) return;
+            if (_closing || tester.isCancelled) return;
             _servers = [
               for (final s in _servers)
                 if (s.id == target.id && identical(s.config, target.config))
@@ -758,19 +794,26 @@ class AppController extends ChangeNotifier {
                 else
                   s,
             ];
+            _pingStates.remove(target.id);
+            latencyCompleted++;
             notifyListeners();
           },
-      ]);
+      ], concurrency: concurrency);
       if (!_closing) {
         logs.log(
           LogLevel.info,
           'latency',
-          'Tested ${targets.length} profiles through Xray, $failed failed',
+          tester.isCancelled
+              ? 'Stopped ping checks: $latencyCompleted of $latencyTotal completed'
+              : 'Tested ${targets.length} profiles through Xray, $failed failed',
         );
         _persist();
       }
     } finally {
+      await tester.close();
+      _latencyTester = null;
       testingLatency = false;
+      _pingStates.clear();
       if (!_closing) notifyListeners();
     }
   }
@@ -862,7 +905,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _closing = true;
-    unawaited(_latencyTester.close());
+    unawaited(_latencyTester?.close());
     _clock?.cancel();
     _settingsDebounce?.cancel();
     for (final s in _subs) {

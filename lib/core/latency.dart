@@ -103,15 +103,39 @@ Future<int> socksPing(
 
 /// Each profile gets its own Xray process; never touches the connected core.
 class LatencyTester {
+  LatencyTester({this.timeout = const Duration(seconds: 8), this.attempts = 2});
+  final Duration timeout;
+  final int attempts;
   final _processes = <Process>{};
+  final _active = <Future<int>>{};
+  final _stopping = <Process, Future<void>>{};
   bool _closed = false;
+  Future<void>? _closeFuture;
+  bool get isCancelled => _closed;
 
-  Future<void> close() async {
+  Future<void> close() {
     _closed = true;
-    await Future.wait(_processes.toList().map(_stop));
+    return _closeFuture ??= _close();
   }
 
-  Future<void> _stop(Process process) async {
+  Future<void> _close() async {
+    await Future.wait(_processes.toList().map(_stop));
+    // Also wait for probes still allocating ports or starting their process.
+    await Future.wait(
+      _active.toList().map((task) async {
+        try {
+          await task;
+        } catch (_) {
+          /* Cancellation is expected. */
+        }
+      }),
+    );
+  }
+
+  Future<void> _stop(Process process) =>
+      _stopping.putIfAbsent(process, () => _terminate(process));
+
+  Future<void> _terminate(Process process) async {
     process.kill();
     try {
       await process.exitCode.timeout(const Duration(seconds: 3));
@@ -122,7 +146,14 @@ class LatencyTester {
     _processes.remove(process);
   }
 
-  Future<int> probe(Server server, AppPaths paths) async {
+  Future<int> probe(Server server, AppPaths paths) {
+    if (_closed) return Future.error(StateError('Latency check cancelled'));
+    final task = _probe(server, paths);
+    _active.add(task);
+    return task.whenComplete(() => _active.remove(task));
+  }
+
+  Future<int> _probe(Server server, AppPaths paths) async {
     if (_closed) throw StateError('Latency check cancelled');
     final listener = await ServerSocket.bind('127.0.0.1', 0);
     final port = listener.port;
@@ -145,9 +176,10 @@ class LatencyTester {
       _processes.add(p);
       p.stdout.drain<void>();
       p.stderr.drain<void>();
+      if (_closed) throw StateError('Latency check cancelled');
       var exited = false;
       unawaited(p.exitCode.then((_) => exited = true));
-      final deadline = DateTime.now().add(const Duration(seconds: 8));
+      final deadline = DateTime.now().add(timeout);
       var ready = false;
       while (!_closed && !exited && DateTime.now().isBefore(deadline)) {
         try {
@@ -168,9 +200,9 @@ class LatencyTester {
       }
       int? best;
       Object? lastError;
-      for (var attempt = 0; attempt < 2 && !_closed; attempt++) {
+      for (var attempt = 0; attempt < attempts && !_closed; attempt++) {
         try {
-          final ms = await socksPing(port);
+          final ms = await socksPing(port, timeout: timeout);
           if (best == null || ms < best) best = ms;
         } catch (error) {
           lastError = error;

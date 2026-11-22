@@ -9,6 +9,7 @@ import '../widgets/app_icon.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/glass.dart';
 import '../widgets/toolbar.dart';
+import '../widgets/ping.dart';
 import 'bottom_row.dart';
 import 'status_panel.dart';
 
@@ -25,11 +26,18 @@ class HomeScreen extends StatelessWidget {
         final selLat = sel?.lat, selLon = sel?.lon;
         final target = sel == null || selLat == null || selLon == null
             ? null
-            : MapTarget(id: sel.id, position: GeoPoint(selLat, selLon), label: sel.placeLabel);
+            : MapTarget(
+                id: sel.id,
+                position: GeoPoint(selLat, selLon),
+                label: sel.placeLabel,
+              );
         final seen = <String>{};
         final others = <GeoPoint>[
           for (final s in app.servers)
-            if (s.id != sel?.id && s.lat != null && seen.add('${s.lat},${s.lon}')) GeoPoint(s.lat!, s.lon!),
+            if (s.id != sel?.id &&
+                s.lat != null &&
+                seen.add('${s.lat},${s.lon}'))
+              GeoPoint(s.lat!, s.lon!),
         ];
 
         return Stack(
@@ -55,7 +63,10 @@ class HomeScreen extends StatelessWidget {
                       children: [
                         StatusPanel(app: app),
                         const Spacer(),
-                        if (sel == null) _EmptyState(app: app) else BottomRow(app: app),
+                        if (sel == null)
+                          _EmptyState(app: app)
+                        else
+                          BottomRow(app: app),
                       ],
                     ),
                   ),
@@ -84,11 +95,17 @@ class _EmptyState extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('No servers yet', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                Text(
+                  'No servers yet',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
                 SizedBox(height: 4),
                 Text(
                   'Add a subscription URL, or paste vless:// / vmess:// / trojan:// / ss:// links or Xray JSON.',
-                  style: TextStyle(fontSize: 13, color: AppColors.onSurfaceVariant),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: AppColors.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -100,7 +117,10 @@ class _EmptyState extends StatelessWidget {
             onTap: () => importFromClipboard(context, app),
           ),
           const SizedBox(width: 10),
-          _PrimaryButton(label: 'Add subscription', onTap: () => showAddSubscriptionDialog(context, app)),
+          _PrimaryButton(
+            label: 'Add subscription',
+            onTap: () => showAddSubscriptionDialog(context, app),
+          ),
         ],
       ),
     );
@@ -108,7 +128,11 @@ class _EmptyState extends StatelessWidget {
 }
 
 class _PrimaryButton extends StatelessWidget {
-  const _PrimaryButton({required this.label, required this.onTap, this.outlined = false});
+  const _PrimaryButton({
+    required this.label,
+    required this.onTap,
+    this.outlined = false,
+  });
   final String label;
   final VoidCallback onTap;
   final bool outlined;
@@ -124,13 +148,20 @@ class _PrimaryButton extends StatelessWidget {
         alignment: Alignment.center,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: outlined ? AppColors.outlineStrong : AppColors.primary),
+          border: Border.all(
+            color: outlined ? AppColors.outlineStrong : AppColors.primary,
+          ),
           color: outlined
               ? Colors.white.withValues(alpha: hover ? 0.08 : 0.04)
               : (hover ? const Color(0xFF9ADCEC) : AppColors.primary),
           boxShadow: outlined
               ? null
-              : [BoxShadow(color: AppColors.primary.withValues(alpha: 0.3), blurRadius: 18)],
+              : [
+                  BoxShadow(
+                    color: AppColors.primary.withValues(alpha: 0.3),
+                    blurRadius: 18,
+                  ),
+                ],
         ),
         child: Text(
           label,
@@ -155,12 +186,19 @@ class _Toolbar extends StatelessWidget {
       title: 'Home',
       bordered: false,
       actions: [
+        if (app.testingLatency)
+          PingProgress(
+            completed: app.latencyCompleted,
+            total: app.latencyTotal,
+          ),
         ToolbarButton(
-          icon: AppIcons.bolt,
-          tooltip: 'Test latency',
-          busy: app.testingLatency,
+          icon: app.testingLatency ? AppIcons.stop : AppIcons.bolt,
+          tooltip: app.testingLatency ? 'Stop ping checks' : 'Test latency',
+          busy: app.stoppingLatency,
           busyEffect: BusyEffect.pulse,
-          onTap: app.servers.isEmpty ? null : app.testLatency,
+          onTap: app.testingLatency
+              ? app.stopLatency
+              : (app.servers.isEmpty ? null : app.testLatency),
         ),
         ToolbarButton(
           icon: AppIcons.refresh,

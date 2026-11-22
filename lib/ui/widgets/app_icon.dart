@@ -32,6 +32,7 @@ enum AppIcons {
   more(
     '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
   ),
+  stop('<rect x="6" y="6" width="12" height="12" rx="1"/>'),
   pause('<path d="M8 5v14M16 5v14"/>'),
   play('<path d="M7 4.5v15l12-7.5z"/>'),
   copy(

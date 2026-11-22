@@ -3,6 +3,9 @@ import 'dart:convert';
 import '../core/geo.dart';
 import '../core/share_link.dart';
 
+/// Transient state of a latency check; never persisted.
+enum PingStatus { idle, queued, testing }
+
 enum ServerKind {
   /// Imported from a share link; [Server.config] holds one outbound.
   link,

@@ -33,7 +33,7 @@ class _Cols extends StatelessWidget {
           Expanded(flex: 24, child: pad(cells[3])),
           Expanded(flex: 30, child: pad(cells[4])),
           Expanded(flex: 50, child: pad(cells[5])),
-          SizedBox(width: 76, child: pad(cells[6])),
+          SizedBox(width: 100, child: pad(cells[6])),
           SizedBox(width: 68, child: pad(cells[7], l: 2, r: 8)),
         ],
       ),
@@ -107,7 +107,7 @@ class ServerTable extends StatelessWidget {
                   inspected: rows[i].id == inspectedId,
                   active: rows[i].id == app.selected?.id,
                   connected: app.isConnected,
-                  testing: app.testingLatency,
+                  pingStatus: app.pingStatus(rows[i].id),
                   onTap: () => onInspect(rows[i]),
                   onDoubleTap: () => onActivate(rows[i]),
                   onStar: () => app.toggleFavorite(rows[i].id),
@@ -208,7 +208,7 @@ class _ServerRow extends StatefulWidget {
     required this.inspected,
     required this.active,
     required this.connected,
-    required this.testing,
+    required this.pingStatus,
     required this.onTap,
     required this.onDoubleTap,
     required this.onStar,
@@ -220,7 +220,7 @@ class _ServerRow extends StatefulWidget {
   final bool inspected;
   final bool active;
   final bool connected;
-  final bool testing;
+  final PingStatus pingStatus;
   final VoidCallback onTap;
   final VoidCallback onDoubleTap;
   final VoidCallback onStar;
@@ -338,19 +338,7 @@ class _ServerRowState extends State<_ServerRow> {
               ),
               Align(
                 alignment: Alignment.centerRight,
-                child: AnimatedOpacity(
-                  duration: const Duration(milliseconds: 200),
-                  opacity: widget.testing ? 0.4 : 1,
-                  child: text(
-                    pingLabel(s),
-                    TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: pingColorFor(s),
-                      fontFeatures: kTabular,
-                    ),
-                  ),
-                ),
+                child: PingIndicator(server: s, status: widget.pingStatus),
               ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,

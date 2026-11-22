@@ -43,16 +43,18 @@ class _ServerDetailsState extends State<ServerDetails> {
 
   String _secret(String v, int start, int end, {String? shape}) {
     if (_reveal) return v;
-    if (v.length <= start + end) return '${v.substring(0, v.length.clamp(0, 2))}••';
+    if (v.length <= start + end) {
+      return '${v.substring(0, v.length.clamp(0, 2))}••';
+    }
     return '${v.substring(0, start)}${shape ?? '••••••••'}${v.substring(v.length - end)}';
   }
 
   String _mask(String key, String v) => switch (key) {
-        'UUID' => _secret(v, 4, 4, shape: '••••-••••-'),
-        'Short ID' => _secret(v, 4, 0, shape: '••'),
-        'Password' => _secret(v, 2, 2),
-        _ => _secret(v, 4, 3),
-      };
+    'UUID' => _secret(v, 4, 4, shape: '••••-••••-'),
+    'Short ID' => _secret(v, 4, 0, shape: '••'),
+    'Password' => _secret(v, 2, 2),
+    _ => _secret(v, 4, 3),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -111,15 +113,7 @@ class _ServerDetailsState extends State<ServerDetails> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  pingLabel(s),
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: pingColorFor(s),
-                    fontFeatures: kTabular,
-                  ),
-                ),
+                PingIndicator(server: s, status: app.pingStatus(s.id)),
               ],
             ),
             const SizedBox(height: 14),

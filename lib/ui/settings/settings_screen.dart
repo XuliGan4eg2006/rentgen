@@ -69,10 +69,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _setMode(ConnectionMode m) {
     if (m == ConnectionMode.tun) {
-      showToast(context, 'TUN mode needs a privileged helper — not available yet');
+      showToast(
+        context,
+        'TUN mode needs a privileged helper — not available yet',
+      );
       return;
     }
     s.update((s) => s.mode = m);
+  }
+
+  bool _inRange(String value, int min, int max) {
+    final number = int.tryParse(value);
+    return number != null && number >= min && number <= max;
   }
 
   List<_Section> _sections() => [
@@ -103,6 +111,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
           label: 'Reconnect automatically',
           value: s.reconnectAutomatically,
           onChanged: (v) => s.update((s) => s.reconnectAutomatically = v),
+        ),
+      ),
+    ]),
+    _Section('PING', [
+      _Row(
+        'Parallel pingers',
+        description: '1–32 configs at once. Changes apply to the next run.',
+        AppTextField(
+          value: '${s.pingConcurrency}',
+          width: 72,
+          numeric: true,
+          validator: (v) => _inRange(v, 1, 32),
+          onCommit: (v) => s.update((s) => s.pingConcurrency = int.parse(v)),
+        ),
+      ),
+      _Row(
+        'Timeout (seconds)',
+        description: '1–60 seconds per request or core startup.',
+        AppTextField(
+          value: '${s.pingTimeoutSeconds}',
+          width: 72,
+          numeric: true,
+          validator: (v) => _inRange(v, 1, 60),
+          onCommit: (v) => s.update((s) => s.pingTimeoutSeconds = int.parse(v)),
+        ),
+      ),
+      _Row(
+        'Attempts per config',
+        description: '1–10 requests. Keeps the fastest successful result.',
+        AppTextField(
+          value: '${s.pingAttempts}',
+          width: 72,
+          numeric: true,
+          validator: (v) => _inRange(v, 1, 10),
+          onCommit: (v) => s.update((s) => s.pingAttempts = int.parse(v)),
         ),
       ),
     ]),
@@ -211,8 +254,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         description: app.coreInstallProgress != null
             ? 'Downloading… ${(app.coreInstallProgress! * 100).round()}%'
             : app.coreVersion != null
-                ? 'Installed: ${app.coreVersion}'
-                : 'Not installed — downloads automatically on first connect',
+            ? 'Installed: ${app.coreVersion}'
+            : 'Not installed — downloads automatically on first connect',
         SmallButton(
           label: app.coreVersion == null ? 'Install' : 'Check for updates',
           busy: _checkingCore || app.coreInstallProgress != null,
@@ -221,8 +264,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       _Row(
         'Geo files',
-        description: 'geoip.dat, geosite.dat · ${_ago(app.installer?.geoUpdatedAt)}',
-        SmallButton(label: 'Update', busy: app.updatingGeo, onTap: app.updateGeoFiles),
+        description:
+            'geoip.dat, geosite.dat · ${_ago(app.installer?.geoUpdatedAt)}',
+        SmallButton(
+          label: 'Update',
+          busy: app.updatingGeo,
+          onTap: app.updateGeoFiles,
+        ),
       ),
       _Row(
         'Log level',
