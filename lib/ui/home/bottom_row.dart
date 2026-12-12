@@ -214,7 +214,7 @@ class ServerPicker extends StatefulWidget {
 class _ServerPickerState extends State<ServerPicker> {
   final _link = LayerLink();
   final _menu = OverlayPortalController();
-  ServerSort _sort = ServerSort.original;
+  ServerSort _sort = ServerSort.fastest;
 
   @override
   Widget build(BuildContext context) {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rentgen/core/latency.dart';
 import 'package:rentgen/core/paths.dart';
@@ -10,6 +11,10 @@ import 'package:rentgen/models/server_sort.dart';
 import 'package:rentgen/state/app_controller.dart';
 import 'package:rentgen/state/log_store.dart';
 import 'package:rentgen/state/settings.dart';
+import 'package:rentgen/state/storage.dart';
+import 'package:rentgen/theme/tokens.dart';
+import 'package:rentgen/ui/home/bottom_row.dart';
+import 'package:rentgen/ui/home/server_menu.dart';
 
 Server profile(String id, {int? ms, bool failed = false}) => Server(
   id: id,
@@ -48,6 +53,102 @@ void main() {
         'failed',
       ]);
       expect(ServerSort.original.apply(servers), servers);
+    },
+  );
+
+  testWidgets(
+    'home config selector sorts by latency fastest first by default',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      late Directory root;
+      late AppController app;
+      await tester.runAsync(() async {
+        root = await Directory.systemTemp.createTemp('rentgen-picker-');
+        AppPaths.overrideForTests(root);
+        final paths = await AppPaths.get();
+        await Storage(paths.stateFile).flush(
+          StoredState(
+            selectedId: 'alpha',
+            servers: [
+              profile('alpha', ms: 240),
+              profile('bravo'),
+              profile('charlie', failed: true),
+              profile('delta', ms: 35),
+              profile('echo', ms: 90),
+            ],
+          ),
+        );
+        app = AppController(
+          paths: paths,
+          logs: LogStore(persist: false),
+          enableSystemIntegration: false,
+        );
+        await app.init();
+      });
+
+      try {
+        tester.view.physicalSize = const Size(1200, 760);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(),
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: BottomRow(app: app),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.byType(ServerPicker));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ServerMenu), findsOneWidget);
+        expect(find.text(ServerSort.fastest.label), findsOneWidget);
+
+        List<String> displayedOrder() {
+          const ids = ['alpha', 'bravo', 'charlie', 'delta', 'echo'];
+          final entries = [
+            for (final id in ids)
+              (id, tester.getTopLeft(find.byKey(ValueKey(id))).dy),
+          ]..sort((a, b) => a.$2.compareTo(b.$2));
+          return [for (final entry in entries) entry.$1];
+        }
+
+        expect(displayedOrder(), [
+          'delta',
+          'echo',
+          'alpha',
+          'bravo',
+          'charlie',
+        ]);
+
+        await tester.tap(find.text(ServerSort.fastest.label));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(ServerSort.original.label));
+        await tester.pumpAndSettle();
+
+        expect(displayedOrder(), [
+          'alpha',
+          'bravo',
+          'charlie',
+          'delta',
+          'echo',
+        ]);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() async {
+          await app.shutdown();
+          app.dispose();
+          await root.delete(recursive: true);
+        });
+      }
     },
   );
 
