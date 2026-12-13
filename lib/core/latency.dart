@@ -44,57 +44,251 @@ Map<String, dynamic> buildPingConfig(Server server, int port) {
   return config;
 }
 
-/// Time a real HTTP request through SOCKS, up to the first response byte.
+const kDefaultProbeUrl = 'http://cp.cloudflare.com/generate_204';
+
+typedef _ParsedProbeUrl = ({
+  String host,
+  int port,
+  bool isHttps,
+  String path,
+  String hostHeader,
+});
+
+bool isValidProbeUrl(String value) {
+  final uri = Uri.tryParse(value.trim());
+  if (uri == null) return false;
+  if (uri.scheme != 'http' && uri.scheme != 'https') return false;
+  return uri.host.isNotEmpty;
+}
+
+_ParsedProbeUrl _parseProbeUrl(String url) {
+  final trimmed = url.trim();
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null ||
+      (uri.scheme != 'http' && uri.scheme != 'https') ||
+      uri.host.isEmpty) {
+    throw FormatException('Invalid probe URL: $url');
+  }
+  final isHttps = uri.scheme == 'https';
+  final port = uri.hasPort ? uri.port : (isHttps ? 443 : 80);
+  final basePath = uri.path.isEmpty ? '/' : uri.path;
+  final path = uri.hasQuery ? '$basePath?${uri.query}' : basePath;
+  final formattedHost = uri.host.contains(':') ? '[${uri.host}]' : uri.host;
+  final defaultPort = isHttps ? 443 : 80;
+  final hostHeader = port == defaultPort
+      ? formattedHost
+      : '$formattedHost:$port';
+  return (
+    host: uri.host,
+    port: port,
+    isHttps: isHttps,
+    path: path,
+    hostHeader: hostHeader,
+  );
+}
+
+List<int> _httpProbeRequest(_ParsedProbeUrl target) => ascii.encode(
+  'GET ${target.path} HTTP/1.1\r\n'
+  'Host: ${target.hostHeader}\r\n'
+  'User-Agent: Rentgen/1.0\r\n'
+  'Connection: close\r\n\r\n',
+);
+
+class _RawSocketChannel {
+  _RawSocketChannel(this.socket) {
+    socket.writeEventsEnabled = false;
+    subscription = socket.listen(
+      (event) {
+        if (event == RawSocketEvent.read) {
+          final chunk = socket.read();
+          if (chunk != null && chunk.isNotEmpty) {
+            _buffer.addAll(chunk);
+            _wakeRead();
+          }
+        } else if (event == RawSocketEvent.write) {
+          _wakeWrite();
+        } else if (event == RawSocketEvent.readClosed ||
+            event == RawSocketEvent.closed) {
+          _closed = true;
+          _wakeRead();
+          _wakeWrite();
+        }
+      },
+      onError: (Object error) {
+        _error = error;
+        _closed = true;
+        _wakeRead();
+        _wakeWrite();
+      },
+      onDone: () {
+        _closed = true;
+        _wakeRead();
+        _wakeWrite();
+      },
+    );
+  }
+
+  final RawSocket socket;
+  late final StreamSubscription<RawSocketEvent> subscription;
+  final _buffer = <int>[];
+  bool _closed = false;
+  Object? _error;
+  Completer<void>? _readWaiter;
+  Completer<void>? _writeWaiter;
+
+  void _wakeRead() {
+    final w = _readWaiter;
+    if (w != null && !w.isCompleted) {
+      _readWaiter = null;
+      w.complete();
+    }
+  }
+
+  void _wakeWrite() {
+    final w = _writeWaiter;
+    if (w != null && !w.isCompleted) {
+      _writeWaiter = null;
+      w.complete();
+    }
+  }
+
+  Future<void> writeAll(List<int> data) async {
+    var offset = 0;
+    while (offset < data.length) {
+      if (_error != null) throw _error!;
+      if (_closed) throw const SocketException('Proxy closed connection');
+      final written = socket.write(data, offset);
+      if (written > 0) {
+        offset += written;
+      } else {
+        final w = Completer<void>();
+        _writeWaiter = w;
+        socket.writeEventsEnabled = true;
+        await w.future;
+      }
+    }
+  }
+
+  Future<List<int>> readExact(int count) async {
+    while (_buffer.length < count) {
+      if (_error != null) throw _error!;
+      if (_closed) throw const SocketException('Proxy closed connection');
+      final w = Completer<void>();
+      _readWaiter = w;
+      await w.future;
+    }
+    final out = _buffer.sublist(0, count);
+    _buffer.removeRange(0, count);
+    return out;
+  }
+}
+
+/// Time a real HTTP/HTTPS request through SOCKS5, up to the first response byte.
 Future<int> socksPing(
   int port, {
   Duration timeout = const Duration(seconds: 8),
+  String url = kDefaultProbeUrl,
+  String proxyHost = '127.0.0.1',
 }) async {
-  final watch = Stopwatch()..start();
-  final socket = await Socket.connect('127.0.0.1', port, timeout: timeout);
-  final input = StreamIterator(socket.expand((chunk) => chunk));
-  Future<List<int>> read(int count) async {
-    final bytes = <int>[];
-    for (var i = 0; i < count; i++) {
-      if (!await input.moveNext()) {
-        throw const SocketException('Proxy closed connection');
-      }
-      bytes.add(input.current);
-    }
-    return bytes;
+  final target = _parseProbeUrl(url);
+  final hostBytes = utf8.encode(target.host);
+  if (hostBytes.length > 255) {
+    throw FormatException('Probe host is too long: ${target.host}');
   }
 
+  final watch = Stopwatch()..start();
+  final raw = await RawSocket.connect(proxyHost, port, timeout: timeout);
+  final channel = _RawSocketChannel(raw);
+  RawSecureSocket? secure;
+  _RawSocketChannel? secureChannel;
+  var transferred = false;
+
   Future<int> request() async {
-    socket.add([5, 1, 0]);
-    final greeting = await read(2);
+    await channel.writeAll(const [5, 1, 0]);
+    final greeting = await channel.readExact(2);
     if (greeting[0] != 5 || greeting[1] != 0) {
       throw const SocketException('SOCKS handshake rejected');
     }
-    final host = ascii.encode('cp.cloudflare.com');
-    socket.add([5, 1, 0, 3, host.length, ...host, 0, 80]);
-    final reply = await read(4);
+    await channel.writeAll([
+      5,
+      1,
+      0,
+      3,
+      hostBytes.length,
+      ...hostBytes,
+      (target.port >> 8) & 0xff,
+      target.port & 0xff,
+    ]);
+    final reply = await channel.readExact(4);
     if (reply[0] != 5 || reply[1] != 0) {
-      throw const SocketException('SOCKS CONNECT failed');
+      throw SocketException('SOCKS CONNECT failed (code ${reply[1]})');
     }
     final addressLength = switch (reply[3]) {
       1 => 4,
-      3 => (await read(1)).first,
+      3 => (await channel.readExact(1)).first,
       4 => 16,
       _ => throw const SocketException('Invalid SOCKS address'),
     };
-    await read(addressLength + 2);
-    socket.add(
-      ascii.encode(
-        'GET /generate_204 HTTP/1.1\r\n'
-        'Host: cp.cloudflare.com\r\nUser-Agent: Rentgen/1.0\r\n'
-        'Connection: close\r\n\r\n',
-      ),
-    );
-    await read(1);
+    await channel.readExact(addressLength + 2);
+
+    final reqBytes = _httpProbeRequest(target);
+    if (target.isHttps) {
+      transferred = true;
+      secure = await RawSecureSocket.secure(
+        raw,
+        subscription: channel.subscription,
+        host: target.host,
+      );
+      secureChannel = _RawSocketChannel(secure!);
+      await secureChannel!.writeAll(reqBytes);
+      await secureChannel!.readExact(1);
+    } else {
+      await channel.writeAll(reqBytes);
+      await channel.readExact(1);
+    }
     return watch.elapsedMilliseconds.clamp(1, 1 << 30);
   }
 
   try {
     return await request().timeout(timeout);
+  } finally {
+    await secureChannel?.subscription.cancel();
+    if (secure != null) {
+      try {
+        secure!.shutdown(SocketDirection.both);
+      } catch (_) {}
+      await secure!.close();
+    } else {
+      if (!transferred) {
+        await channel.subscription.cancel();
+      }
+      try {
+        raw.shutdown(SocketDirection.both);
+      } catch (_) {}
+      await raw.close();
+    }
+  }
+}
+
+/// Time one direct HTTP/HTTPS request without using any proxy, up to the first response byte.
+Future<int> directPing(
+  String url, {
+  Duration timeout = const Duration(seconds: 6),
+}) async {
+  final target = _parseProbeUrl(url);
+  final watch = Stopwatch()..start();
+  final Socket socket = target.isHttps
+      ? await SecureSocket.connect(target.host, target.port, timeout: timeout)
+      : await Socket.connect(target.host, target.port, timeout: timeout);
+  final input = StreamIterator(socket.expand((chunk) => chunk));
+  try {
+    socket.add(_httpProbeRequest(target));
+    await socket.flush().timeout(timeout);
+    final hasByte = await input.moveNext().timeout(timeout);
+    if (!hasByte) {
+      throw const SocketException('No response');
+    }
+    return watch.elapsedMilliseconds.clamp(1, 1 << 30);
   } finally {
     socket.destroy();
     await input.cancel();
@@ -103,9 +297,14 @@ Future<int> socksPing(
 
 /// Each profile gets its own Xray process; never touches the connected core.
 class LatencyTester {
-  LatencyTester({this.timeout = const Duration(seconds: 8), this.attempts = 2});
+  LatencyTester({
+    this.timeout = const Duration(seconds: 8),
+    this.attempts = 2,
+    this.url = kDefaultProbeUrl,
+  });
   final Duration timeout;
   final int attempts;
+  final String url;
   final _processes = <Process>{};
   final _active = <Future<int>>{};
   final _stopping = <Process, Future<void>>{};
@@ -202,7 +401,7 @@ class LatencyTester {
       Object? lastError;
       for (var attempt = 0; attempt < attempts && !_closed; attempt++) {
         try {
-          final ms = await socksPing(port, timeout: timeout);
+          final ms = await socksPing(port, timeout: timeout, url: url);
           if (best == null || ms < best) best = ms;
         } catch (error) {
           lastError = error;

@@ -15,6 +15,7 @@ import '../core/platform_integration.dart';
 import '../core/proxy_core.dart';
 import '../core/subscription_parser.dart';
 import '../core/system_proxy.dart';
+import '../core/watchdog.dart';
 import '../models/log_entry.dart';
 import '../models/server.dart';
 import 'log_store.dart';
@@ -42,11 +43,23 @@ class AppController extends ChangeNotifier {
        logs = logs ?? LogStore(),
        _core = core ?? XrayCore(paths!),
        installer = paths == null ? null : CoreInstaller(paths),
-       _storage = Storage(paths?.stateFile);
+       _storage = Storage(paths?.stateFile) {
+    watchdog = ConnectionWatchdog(
+      settings: this.settings,
+      paths: paths,
+      isConnected: () => isConnected,
+      currentServer: () => selected,
+      servers: () => _servers,
+      activateServer: _activateServerForWatchdog,
+      onLog: (level, message) => this.logs.log(level, 'watchdog', message),
+      onNotify: _say,
+    )..addListener(notifyListeners);
+  }
 
   final SettingsStore settings;
   final LogStore logs;
   final AppPaths? paths;
+  late final ConnectionWatchdog watchdog;
 
   /// Off in tests: no system proxy, geo lookups, tray or launch agents.
   final bool enableSystemIntegration;
@@ -95,7 +108,9 @@ class AppController extends ChangeNotifier {
     _lastSettingsSignature = _settingsSignature();
     _lastMode = settings.mode;
     _lastLaunchAtLogin = settings.launchAtLogin;
+    _lastWatchdogEnabled = settings.watchdogEnabled;
     settings.addListener(_onSettingsChanged);
+    watchdog.start();
     notifyListeners();
 
     final core = _core;
@@ -229,7 +244,9 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> connect() async {
+  Future<void> connect() => _connectInternal(notifyWatchdog: true);
+
+  Future<void> _connectInternal({required bool notifyWatchdog}) async {
     if (_status != ConnectionStatus.disconnected) return;
     final server = selected;
     if (server == null) {
@@ -294,6 +311,9 @@ class AppController extends ChangeNotifier {
       );
       _persist();
       if (enableSystemIntegration) unawaited(_lookupExit(server.id));
+      if (notifyWatchdog) {
+        watchdog.kicked(delay: const Duration(seconds: 3));
+      }
     } catch (e) {
       logs.log(LogLevel.error, 'core', 'failed to connect: $e');
       _say('Connection failed: $e');
@@ -320,8 +340,13 @@ class AppController extends ChangeNotifier {
     _replace(serverId, (s) => s.copyWith(exitGeo: g));
   }
 
-  Future<void> disconnect() async {
+  Future<void> disconnect() => _disconnectInternal(notifyWatchdog: true);
+
+  Future<void> _disconnectInternal({required bool notifyWatchdog}) async {
     if (_status != ConnectionStatus.connected) return;
+    if (notifyWatchdog) {
+      watchdog.kicked(delay: const Duration(milliseconds: 500));
+    }
     _status = ConnectionStatus.disconnecting;
     notifyListeners();
     _syncTray();
@@ -329,6 +354,9 @@ class AppController extends ChangeNotifier {
     _status = ConnectionStatus.disconnected;
     notifyListeners();
     _syncTray();
+    if (notifyWatchdog) {
+      watchdog.kicked(delay: const Duration(milliseconds: 500));
+    }
   }
 
   Future<void> _teardown() async {
@@ -362,6 +390,7 @@ class AppController extends ChangeNotifier {
     }
     await _teardown();
     _status = ConnectionStatus.disconnected;
+    watchdog.kicked(delay: const Duration(milliseconds: 500));
     _say('Xray-core stopped unexpectedly — see Logs');
     notifyListeners();
     _syncTray();
@@ -380,7 +409,36 @@ class AppController extends ChangeNotifier {
     _persist();
     notifyListeners();
     _syncTray();
+    watchdog.kicked(delay: const Duration(seconds: 3));
     if (isConnected) await reconnect();
+  }
+
+  Future<bool> _activateServerForWatchdog(String id) async {
+    if (_closing || byId(id) == null) return false;
+    _selectedId = id;
+    _persist();
+    notifyListeners();
+    _syncTray();
+    if (_status == ConnectionStatus.connected) {
+      await _disconnectInternal(notifyWatchdog: false);
+    }
+    if (_status != ConnectionStatus.disconnected) return false;
+    await _connectInternal(notifyWatchdog: false);
+    return isConnected;
+  }
+
+  void toggleWatchdog() {
+    final next = !settings.watchdogEnabled;
+    settings.update((s) => s.watchdogEnabled = next);
+    _say(next ? 'Watchdog enabled' : 'Watchdog disabled');
+  }
+
+  void checkWatchdogNow() {
+    if (!settings.watchdogEnabled) {
+      _say('Watchdog is off — enable it first');
+      return;
+    }
+    watchdog.checkNow();
   }
 
   Future<void> connectTo(String id) async {
@@ -391,6 +449,7 @@ class AppController extends ChangeNotifier {
   /// Called before the app quits: restore the system proxy and stop xray.
   Future<void> shutdown() async {
     _closing = true;
+    await watchdog.stop();
     await _latencyTester?.close();
     if (_status == ConnectionStatus.connected || _core.isRunning) {
       await _teardown();
@@ -404,6 +463,7 @@ class AppController extends ChangeNotifier {
   String? _lastSettingsSignature;
   ConnectionMode? _lastMode;
   bool? _lastLaunchAtLogin;
+  bool _lastWatchdogEnabled = false;
   Timer? _settingsDebounce;
 
   String _settingsSignature() => [
@@ -424,6 +484,9 @@ class AppController extends ChangeNotifier {
       _lastLaunchAtLogin = settings.launchAtLogin;
       // Launch-at-login requires a helper; not available yet.
     }
+    final wasWatchdogEnabled = _lastWatchdogEnabled;
+    _lastWatchdogEnabled = settings.watchdogEnabled;
+    watchdog.onSettingsChanged(wasEnabled: wasWatchdogEnabled);
     _syncTray();
     if (settings.mode != _lastMode) {
       final mode = settings.mode;
@@ -764,6 +827,7 @@ class AppController extends ChangeNotifier {
       targets.map((s) => MapEntry(s.id, PingStatus.queued)),
     );
     testingLatency = true;
+    watchdog.pause();
     notifyListeners();
     var failed = 0;
     try {
@@ -814,6 +878,7 @@ class AppController extends ChangeNotifier {
       _latencyTester = null;
       testingLatency = false;
       _pingStates.clear();
+      watchdog.resume();
       if (!_closing) notifyListeners();
     }
   }
@@ -912,6 +977,8 @@ class AppController extends ChangeNotifier {
       s.cancel();
     }
     settings.removeListener(_onSettingsChanged);
+    watchdog.removeListener(notifyListeners);
+    watchdog.dispose();
     logs.dispose();
     settings.dispose();
     _messages.close();

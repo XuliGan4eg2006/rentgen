@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/latency.dart';
 import '../../state/app_controller.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
@@ -146,6 +147,134 @@ class _SettingsScreenState extends State<SettingsScreen> {
           numeric: true,
           validator: (v) => _inRange(v, 1, 10),
           onCommit: (v) => s.update((s) => s.pingAttempts = int.parse(v)),
+        ),
+      ),
+    ]),
+    _Section('WATCHDOG', [
+      _Row(
+        'Watch the connection',
+        description: s.watchdogEnabled
+            ? app.watchdog.snapshot.summary(enabled: true)
+            : 'Periodically probe the tunnel and swap out a dead config',
+        AppSwitch(
+          label: 'Watch the connection',
+          value: s.watchdogEnabled,
+          onChanged: (v) => s.update((s) => s.watchdogEnabled = v),
+        ),
+      ),
+      _Row(
+        'Health check',
+        description: s.watchdogEnabled
+            ? 'Next check: ${app.watchdog.snapshot.nextCheckLabel(DateTime.now(), enabled: true)}'
+            : 'Enable the watchdog to run periodic health checks',
+        SmallButton(
+          label: app.watchdog.busy ? 'Checking…' : 'Check now',
+          busy: app.watchdog.busy,
+          onTap: s.watchdogEnabled ? app.checkWatchdogNow : null,
+        ),
+      ),
+      _Row(
+        'Check interval (seconds)',
+        description: '5–3600 seconds between checks.',
+        AppTextField(
+          value: '${s.watchdogIntervalSeconds}',
+          width: 72,
+          numeric: true,
+          validator: (v) => _inRange(v, 5, 3600),
+          onCommit: (v) =>
+              s.update((s) => s.watchdogIntervalSeconds = int.parse(v)),
+        ),
+      ),
+      _Row(
+        'Proxy check URL',
+        description: 'URL fetched through the running proxy',
+        AppTextField(
+          value: s.watchdogProxyUrl,
+          validator: isValidProbeUrl,
+          onCommit: (v) => s.update((s) => s.watchdogProxyUrl = v),
+        ),
+      ),
+      _Row(
+        'Check direct connection too',
+        description: 'Also probe without the proxy to detect local outages',
+        AppSwitch(
+          label: 'Check direct connection too',
+          value: s.watchdogCheckInternet,
+          onChanged: (v) => s.update((s) => s.watchdogCheckInternet = v),
+        ),
+      ),
+      _Row(
+        'Direct check URL',
+        description: 'URL fetched directly without the proxy',
+        AppTextField(
+          value: s.watchdogInternetUrl,
+          validator: isValidProbeUrl,
+          onCommit: (v) => s.update((s) => s.watchdogInternetUrl = v),
+        ),
+      ),
+      _Row(
+        'Check timeout (seconds)',
+        description: '1–60 seconds per probe request.',
+        AppTextField(
+          value: '${s.watchdogTimeoutSeconds}',
+          width: 72,
+          numeric: true,
+          validator: (v) => _inRange(v, 1, 60),
+          onCommit: (v) =>
+              s.update((s) => s.watchdogTimeoutSeconds = int.parse(v)),
+        ),
+      ),
+      _Row(
+        'Failures before acting',
+        description: '1–20 consecutive failed checks before declaring dead.',
+        AppTextField(
+          value: '${s.watchdogFailures}',
+          width: 72,
+          numeric: true,
+          validator: (v) => _inRange(v, 1, 20),
+          onCommit: (v) => s.update((s) => s.watchdogFailures = int.parse(v)),
+        ),
+      ),
+      _Row(
+        'Switch to a working config',
+        description:
+            'Probe other servers and reconnect to the first working one',
+        AppSwitch(
+          label: 'Switch to a working config',
+          value: s.watchdogAutoSwitch,
+          onChanged: (v) => s.update((s) => s.watchdogAutoSwitch = v),
+        ),
+      ),
+      _Row(
+        'Only switch while direct link works',
+        description: 'Leave the current server alone if local internet is down',
+        AppSwitch(
+          label: 'Only switch while direct link works',
+          value: s.watchdogRequireInternet,
+          onChanged: (v) => s.update((s) => s.watchdogRequireInternet = v),
+        ),
+      ),
+      _Row(
+        'Cooldown between switches (seconds)',
+        description: '0–3600 seconds to wait before switching again.',
+        AppTextField(
+          value: '${s.watchdogCooldownSeconds}',
+          width: 72,
+          numeric: true,
+          validator: (v) => _inRange(v, 0, 3600),
+          onCommit: (v) =>
+              s.update((s) => s.watchdogCooldownSeconds = int.parse(v)),
+        ),
+      ),
+      _Row(
+        'Configs tried per switch',
+        description: 'Max servers probed per switch (0 = all).',
+        AppTextField(
+          value: '${s.watchdogCandidates}',
+          width: 72,
+          numeric: true,
+          validator: (v) => _inRange(v, 0, 1000),
+          onCommit: (v) => s.update((s) => s.watchdogCandidates = int.parse(v)),
         ),
       ),
     ]),
@@ -354,32 +483,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         final cols = ((c.maxWidth - 40 + gap) / (minCol + gap))
                             .floor()
                             .clamp(1, 4);
-                        final rows = <List<_Section>>[
-                          for (var i = 0; i < sections.length; i += cols)
-                            sections.sublist(
-                              i,
-                              (i + cols).clamp(0, sections.length),
-                            ),
-                        ];
+                        final columns = List.generate(
+                          cols,
+                          (_) => <_Section>[],
+                        );
+                        final heights = List.filled(cols, 0);
+                        for (final sec in sections) {
+                          var best = 0;
+                          for (var i = 1; i < cols; i++) {
+                            if (heights[i] < heights[best]) best = i;
+                          }
+                          columns[best].add(sec);
+                          var est = 38;
+                          for (final r in sec.rows) {
+                            est += r.description == null ? 54 : 62;
+                          }
+                          heights[best] += est + gap.round();
+                        }
                         return SingleChildScrollView(
                           padding: const EdgeInsets.all(20),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              for (final (ri, row) in rows.indexed) ...[
-                                if (ri > 0) const SizedBox(height: gap),
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    for (var i = 0; i < cols; i++) ...[
-                                      if (i > 0) const SizedBox(width: gap),
-                                      Expanded(
-                                        child: i < row.length
-                                            ? _Card(section: row[i])
-                                            : const SizedBox(),
-                                      ),
+                              for (var i = 0; i < cols; i++) ...[
+                                if (i > 0) const SizedBox(width: gap),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      for (final (si, sec)
+                                          in columns[i].indexed) ...[
+                                        if (si > 0) const SizedBox(height: gap),
+                                        _Card(section: sec),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
                               ],
                             ],

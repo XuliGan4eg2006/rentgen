@@ -188,10 +188,12 @@ class SmallButton extends StatelessWidget {
             ],
             Text(
               label,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
-                color: AppColors.onSurface,
+                color: onTap == null && !busy
+                    ? AppColors.sectionLabel
+                    : AppColors.onSurface,
               ),
             ),
             if (trailing != null) ...[const SizedBox(width: 6), trailing!],

@@ -52,7 +52,11 @@ class _AppShellState extends State<AppShell> {
                     child: KeyedSubtree(
                       key: ValueKey(_section),
                       child: switch (_section) {
-                        AppSection.home => HomeScreen(app: widget.app),
+                        AppSection.home => HomeScreen(
+                          app: widget.app,
+                          onOpenSettings: () =>
+                              setState(() => _section = AppSection.settings),
+                        ),
                         AppSection.servers => ServersScreen(app: widget.app),
                         AppSection.logs => LogsScreen(app: widget.app),
                         AppSection.settings => SettingsScreen(app: widget.app),

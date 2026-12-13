@@ -1,0 +1,595 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:rentgen/core/latency.dart';
+import 'package:rentgen/core/paths.dart';
+import 'package:rentgen/core/watchdog.dart';
+import 'package:rentgen/models/log_entry.dart';
+import 'package:rentgen/models/server.dart';
+import 'package:rentgen/state/app_controller.dart';
+import 'package:rentgen/state/log_store.dart';
+import 'package:rentgen/state/settings.dart';
+import 'package:rentgen/state/storage.dart';
+import 'package:rentgen/theme/tokens.dart';
+import 'package:rentgen/ui/home/home_screen.dart';
+import 'package:rentgen/ui/home/status_panel.dart';
+import 'package:rentgen/ui/settings/settings_screen.dart';
+
+import 'support/fake_core.dart';
+
+Server _server(String id, {int? ms, bool failed = false}) => Server(
+  id: id,
+  name: id,
+  kind: ServerKind.link,
+  config: {'protocol': 'freedom'},
+  pingMs: ms,
+  pingFailed: failed,
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'watchdog settings persist and invalid saved values are bounded',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final settings = SettingsStore();
+      await settings.load();
+      expect(settings.watchdogEnabled, isFalse);
+      expect(settings.watchdogIntervalSeconds, 30);
+      expect(settings.watchdogProxyUrl, kDefaultProbeUrl);
+      expect(settings.watchdogCheckInternet, isTrue);
+      expect(settings.watchdogInternetUrl, kDefaultProbeUrl);
+      expect(settings.watchdogTimeoutSeconds, 6);
+      expect(settings.watchdogFailures, 2);
+      expect(settings.watchdogAutoSwitch, isTrue);
+      expect(settings.watchdogRequireInternet, isTrue);
+      expect(settings.watchdogCooldownSeconds, 60);
+      expect(settings.watchdogCandidates, 0);
+
+      settings.update((s) {
+        s.watchdogEnabled = true;
+        s.watchdogIntervalSeconds = 45;
+        s.watchdogProxyUrl = 'https://example.com/204';
+        s.watchdogCheckInternet = false;
+        s.watchdogInternetUrl = 'https://1.1.1.1/';
+        s.watchdogTimeoutSeconds = 10;
+        s.watchdogFailures = 4;
+        s.watchdogAutoSwitch = false;
+        s.watchdogRequireInternet = false;
+        s.watchdogCooldownSeconds = 120;
+        s.watchdogCandidates = 5;
+      });
+
+      final restored = SettingsStore();
+      await restored.load();
+      expect(restored.watchdogEnabled, isTrue);
+      expect(restored.watchdogIntervalSeconds, 45);
+      expect(restored.watchdogProxyUrl, 'https://example.com/204');
+      expect(restored.watchdogCheckInternet, isFalse);
+      expect(restored.watchdogInternetUrl, 'https://1.1.1.1/');
+      expect(restored.watchdogTimeoutSeconds, 10);
+      expect(restored.watchdogFailures, 4);
+      expect(restored.watchdogAutoSwitch, isFalse);
+      expect(restored.watchdogRequireInternet, isFalse);
+      expect(restored.watchdogCooldownSeconds, 120);
+      expect(restored.watchdogCandidates, 5);
+
+      SharedPreferences.setMockInitialValues({
+        'watchdogIntervalSeconds': 1,
+        'watchdogProxyUrl': 'ftp://bad',
+        'watchdogInternetUrl': 'not-a-url',
+        'watchdogTimeoutSeconds': 999,
+        'watchdogFailures': 0,
+        'watchdogCooldownSeconds': -5,
+        'watchdogCandidates': 5000,
+      });
+      final clamped = SettingsStore();
+      await clamped.load();
+      expect(clamped.watchdogIntervalSeconds, 5);
+      expect(clamped.watchdogProxyUrl, kDefaultProbeUrl);
+      expect(clamped.watchdogInternetUrl, kDefaultProbeUrl);
+      expect(clamped.watchdogTimeoutSeconds, 60);
+      expect(clamped.watchdogFailures, 1);
+      expect(clamped.watchdogCooldownSeconds, 0);
+      expect(clamped.watchdogCandidates, 1000);
+
+      settings.dispose();
+      restored.dispose();
+      clamped.dispose();
+    },
+  );
+
+  test('watchdog reports idle when disconnected and ok when healthy', () async {
+    final settings = SettingsStore()..watchdogEnabled = true;
+    var connected = false;
+    final list = [_server('s1')];
+    final wd = ConnectionWatchdog(
+      settings: settings,
+      isConnected: () => connected,
+      currentServer: () => list.first,
+      servers: () => list,
+      activateServer: (_) async => true,
+      onLog: (_, _) {},
+      checkProxy: () async => const WatchdogProbeResult.ok(42),
+      checkInternet: () async => const WatchdogProbeResult.ok(18),
+    );
+    addTearDown(wd.dispose);
+
+    await wd.runCycle();
+    expect(wd.snapshot.state, WatchdogState.idle);
+    expect(wd.snapshot.proxyOk, isNull);
+
+    connected = true;
+    await wd.runCycle();
+    expect(wd.snapshot.state, WatchdogState.ok);
+    expect(wd.snapshot.proxyOk, isTrue);
+    expect(wd.snapshot.proxyMs, 42);
+    expect(wd.snapshot.internetOk, isTrue);
+    expect(wd.snapshot.internetMs, 18);
+    expect(wd.snapshot.checks, 1);
+    expect(wd.snapshot.failures, 0);
+  });
+
+  test(
+    'degraded -> noInternet leaves server alone when direct link is down',
+    () async {
+      final settings = SettingsStore()
+        ..watchdogEnabled = true
+        ..watchdogFailures = 2
+        ..watchdogCheckInternet = true
+        ..watchdogRequireInternet = true
+        ..watchdogAutoSwitch = true;
+      final list = [_server('a'), _server('b')];
+      var activeId = 'a';
+      var switched = false;
+      final wd = ConnectionWatchdog(
+        settings: settings,
+        isConnected: () => true,
+        currentServer: () => list.firstWhere((s) => s.id == activeId),
+        servers: () => list,
+        activateServer: (id) async {
+          switched = true;
+          activeId = id;
+          return true;
+        },
+        onLog: (_, _) {},
+        checkProxy: () async => const WatchdogProbeResult.fail('timed out'),
+        checkInternet: () async =>
+            const WatchdogProbeResult.fail('network unreachable'),
+        probeCandidate: (_, _, _) async => 25,
+      );
+      addTearDown(wd.dispose);
+
+      await wd.runCycle();
+      expect(wd.snapshot.state, WatchdogState.degraded);
+      expect(wd.snapshot.failures, 1);
+      expect(switched, isFalse);
+
+      await wd.runCycle();
+      expect(wd.snapshot.state, WatchdogState.noInternet);
+      expect(wd.snapshot.failures, 2);
+      expect(switched, isFalse);
+      expect(activeId, 'a');
+
+      // Disabling requireInternet allows switching even without direct link.
+      settings.watchdogRequireInternet = false;
+      var proxyUpAfterSwitch = false;
+      final wd2 = ConnectionWatchdog(
+        settings: settings,
+        isConnected: () => true,
+        currentServer: () => list.firstWhere((s) => s.id == activeId),
+        servers: () => list,
+        activateServer: (id) async {
+          activeId = id;
+          proxyUpAfterSwitch = true;
+          return true;
+        },
+        onLog: (_, _) {},
+        checkProxy: () async => proxyUpAfterSwitch
+            ? const WatchdogProbeResult.ok(33)
+            : const WatchdogProbeResult.fail('timed out'),
+        checkInternet: () async => const WatchdogProbeResult.fail('offline'),
+        probeCandidate: (_, _, _) async => 30,
+        settleDuration: const Duration(milliseconds: 50),
+        settlePollInterval: const Duration(milliseconds: 10),
+      );
+      addTearDown(wd2.dispose);
+
+      await wd2.runCycle();
+      await wd2.runCycle();
+      expect(activeId, 'b');
+      expect(wd2.snapshot.state, WatchdogState.ok);
+      expect(wd2.snapshot.switches, 1);
+    },
+  );
+
+  test('auto-switch skips dead candidates, honors settle, enforces cooldown and ranks best-bet first', () async {
+    var now = DateTime(2026, 12, 13, 12, 0, 0);
+    final settings = SettingsStore()
+      ..watchdogEnabled = true
+      ..watchdogFailures = 2
+      ..watchdogCooldownSeconds = 60
+      ..watchdogAutoSwitch = true;
+    final list = [
+      _server('current', ms: 100),
+      _server('slow-untried', ms: 250),
+      _server('fast-dead-probe', ms: 20),
+      _server('mid-bad-settle', ms: 50),
+      _server('working', ms: 80),
+    ];
+    var activeId = 'current';
+    final probed = <String>[];
+    final notifications = <String>[];
+    final healthyIds = <String>{'working'};
+
+    final wd = ConnectionWatchdog(
+      settings: settings,
+      clock: () => now,
+      isConnected: () => true,
+      currentServer: () => list.firstWhere((s) => s.id == activeId),
+      servers: () => list,
+      activateServer: (id) async {
+        activeId = id;
+        return true;
+      },
+      onLog: (_, _) {},
+      onNotify: notifications.add,
+      checkProxy: () async => healthyIds.contains(activeId)
+          ? const WatchdogProbeResult.ok(64)
+          : const WatchdogProbeResult.fail('proxy down'),
+      checkInternet: () async => const WatchdogProbeResult.ok(15),
+      probeCandidate: (server, _, _) async {
+        probed.add(server.id);
+        if (server.id == 'fast-dead-probe') {
+          throw const SocketException('refused');
+        }
+        return server.pingMs ?? 99;
+      },
+      settleDuration: const Duration(milliseconds: 25),
+      settlePollInterval: const Duration(milliseconds: 10),
+    );
+    addTearDown(wd.dispose);
+
+    // Failure 1 -> degraded
+    await wd.runCycle();
+    expect(wd.snapshot.state, WatchdogState.degraded);
+
+    // Failure 2 -> switches: tries fast-dead-probe (probe fails),
+    // mid-bad-settle (probe ok, settle fails), then working (succeeds!).
+    await wd.runCycle();
+    expect(probed, ['fast-dead-probe', 'mid-bad-settle', 'working']);
+    expect(activeId, 'working');
+    expect(wd.snapshot.state, WatchdogState.ok);
+    expect(wd.snapshot.switches, 1);
+    expect(wd.snapshot.failures, 0);
+    expect(notifications, ['Watchdog switched to working']);
+
+    // Now `working` dies within cooldown (30s < 60s): should NOT switch yet.
+    now = now.add(const Duration(seconds: 30));
+    healthyIds.remove('working');
+    healthyIds.add('slow-untried');
+    await wd.runCycle();
+    expect(wd.snapshot.state, WatchdogState.degraded);
+    await wd.runCycle();
+    expect(wd.snapshot.state, WatchdogState.down);
+    expect(wd.snapshot.message, contains('cooldown'));
+    expect(activeId, 'working');
+
+    // Advance past cooldown -> switches to slow-untried (untried beats previously bad!).
+    probed.clear();
+    now = now.add(const Duration(seconds: 35));
+    await wd.runCycle();
+    expect(probed.first, 'slow-untried');
+    expect(activeId, 'slow-untried');
+    expect(wd.snapshot.switches, 2);
+  });
+
+  test(
+    'exhausted restores original server and respects candidate limit',
+    () async {
+      final settings = SettingsStore()
+        ..watchdogEnabled = true
+        ..watchdogFailures = 1
+        ..watchdogCandidates = 1;
+      final list = [
+        _server('orig'),
+        _server('c1', ms: 30),
+        _server('c2', ms: 40),
+      ];
+      var activeId = 'orig';
+      final probed = <String>[];
+      final activated = <String>[];
+
+      final wd = ConnectionWatchdog(
+        settings: settings,
+        isConnected: () => true,
+        currentServer: () => list.firstWhere((s) => s.id == activeId),
+        servers: () => list,
+        activateServer: (id) async {
+          activated.add(id);
+          activeId = id;
+          return true;
+        },
+        onLog: (_, _) {},
+        checkProxy: () async => const WatchdogProbeResult.fail('down'),
+        checkInternet: () async => const WatchdogProbeResult.ok(10),
+        probeCandidate: (server, _, _) async {
+          probed.add(server.id);
+          return 25; // passes probe, fails settle
+        },
+        settleDuration: const Duration(milliseconds: 20),
+        settlePollInterval: const Duration(milliseconds: 10),
+      );
+      addTearDown(wd.dispose);
+
+      await wd.runCycle();
+      expect(probed, ['c1']); // capped by watchdogCandidates = 1
+      expect(activated, [
+        'c1',
+        'orig',
+      ]); // restored original after c1 failed settle
+      expect(activeId, 'orig');
+      expect(wd.snapshot.state, WatchdogState.exhausted);
+    },
+  );
+
+  test(
+    'pause holds off checks and kicked resets failure streak / aborts switch',
+    () async {
+      final settings = SettingsStore()
+        ..watchdogEnabled = true
+        ..watchdogFailures = 2;
+      final list = [_server('a'), _server('b')];
+      var activeId = 'a';
+      var checksRun = 0;
+      final probeGate = Completer<int>();
+      final logs = <String>[];
+
+      final wd = ConnectionWatchdog(
+        settings: settings,
+        isConnected: () => true,
+        currentServer: () => list.firstWhere((s) => s.id == activeId),
+        servers: () => list,
+        activateServer: (id) async {
+          activeId = id;
+          return true;
+        },
+        onLog: (LogLevel _, String m) => logs.add(m),
+        checkProxy: () async {
+          checksRun++;
+          return const WatchdogProbeResult.fail('down');
+        },
+        checkInternet: () async => const WatchdogProbeResult.ok(10),
+        probeCandidate: (_, _, _) => probeGate.future,
+      );
+      addTearDown(wd.dispose);
+
+      wd.pause();
+      await wd.runCycle();
+      expect(checksRun, 0);
+      expect(wd.paused, isTrue);
+
+      wd.resume();
+      expect(wd.paused, isFalse);
+
+      await wd.runCycle();
+      expect(wd.snapshot.failures, 1);
+
+      // kicked clears failure streak before threshold is reached.
+      wd.kicked(delay: const Duration(hours: 1));
+      expect(wd.snapshot.failures, 0);
+
+      // Trigger switch and abort it mid-probe via kicked().
+      await wd.runCycle();
+      final switching = wd.runCycle();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(wd.snapshot.state, WatchdogState.switching);
+
+      wd.kicked(delay: const Duration(hours: 1));
+      probeGate.complete(20);
+      await switching;
+      expect(activeId, 'a'); // user abort prevented switch to b
+    },
+  );
+
+  testWidgets('home toolbar menu and settings screen control watchdog', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    late Directory root;
+    late AppController app;
+    await tester.runAsync(() async {
+      root = await Directory.systemTemp.createTemp('rentgen-wd-ui-');
+      AppPaths.overrideForTests(root);
+      final paths = await AppPaths.get();
+      await Storage(paths.stateFile)
+          .flush(StoredState(selectedId: 'a', servers: [_server('a', ms: 40)]));
+      app = AppController(
+        paths: paths,
+        logs: LogStore(persist: false),
+        enableSystemIntegration: false,
+      );
+      await app.init();
+    });
+
+    try {
+      tester.view.physicalSize = const Size(1200, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      var openedSettings = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(),
+          home: Scaffold(
+            body: HomeScreen(
+              app: app,
+              onOpenSettings: () => openedSettings = true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byType(StatusPanel), findsOneWidget);
+      expect(find.text('Watchdog · Idle'), findsOneWidget);
+      expect(find.textContaining('Watching'), findsNothing);
+
+      await tester.tap(find.byTooltip('Watchdog · Off'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Turn watchdog on'));
+      await tester.pump();
+
+      expect(app.settings.watchdogEnabled, isTrue);
+      expect(find.text('Watchdog · Idle'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Watchdog · Idle (disconnected)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Watchdog settings…'));
+      await tester.pump();
+      expect(openedSettings, isTrue);
+
+      // Turn off via Settings screen and verify all watchdog settings exist.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(),
+          home: Scaffold(body: SettingsScreen(app: app)),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('WATCHDOG'), findsOneWidget);
+      expect(find.text('Watch the connection'), findsOneWidget);
+      expect(find.text('Proxy check URL'), findsOneWidget);
+      expect(find.text('Only switch while direct link works'), findsOneWidget);
+
+      // WATCHDOG sits directly under CONNECTION in the left column, not beside it.
+      final connectionTop = tester.getTopLeft(find.text('CONNECTION'));
+      final pingTop = tester.getTopLeft(find.text('PING'));
+      final watchdogTop = tester.getTopLeft(find.text('WATCHDOG'));
+      expect(pingTop.dx, greaterThan(connectionTop.dx));
+      expect(watchdogTop.dx, closeTo(connectionTop.dx, 1));
+      expect(watchdogTop.dy, greaterThan(connectionTop.dy));
+
+      final toggle = find.bySemanticsLabel('Watch the connection').last;
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(app.settings.watchdogEnabled, isFalse);
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(() async {
+        await app.shutdown();
+        app.dispose();
+        await root.delete(recursive: true);
+      });
+    }
+  });
+
+  testWidgets(
+    'status panel shows direct and proxied ping without "Watching" when active',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      late AppController app;
+      late ServerSocket directServer;
+      late ServerSocket socksServer;
+
+      await tester.runAsync(() async {
+        directServer = await ServerSocket.bind('127.0.0.1', 0);
+        directServer.listen((socket) async {
+          final input = StreamIterator(socket.expand((b) => b));
+          try {
+            var req = '';
+            while (!req.endsWith('\r\n\r\n') && await input.moveNext()) {
+              req += String.fromCharCode(input.current);
+            }
+            socket.add('HTTP/1.1 204 No Content\r\n\r\n'.codeUnits);
+            await socket.flush();
+          } finally {
+            socket.destroy();
+            await input.cancel();
+          }
+        });
+
+        socksServer = await ServerSocket.bind('127.0.0.1', 0);
+        socksServer.listen((socket) async {
+          final input = StreamIterator(socket.expand((b) => b));
+          Future<List<int>> read(int n) async {
+            final out = <int>[];
+            for (var i = 0; i < n; i++) {
+              if (!await input.moveNext()) throw StateError('closed');
+              out.add(input.current);
+            }
+            return out;
+          }
+
+          try {
+            await read(3);
+            socket.add([5, 0]);
+            await socket.flush();
+            final connect = await read(5);
+            await read(connect[4] + 2);
+            socket.add([5, 0, 0, 1, 127, 0, 0, 1, 0, 80]);
+            await socket.flush();
+            var req = '';
+            while (!req.endsWith('\r\n\r\n')) {
+              req += String.fromCharCode((await read(1)).single);
+            }
+            socket.add('HTTP/1.1 204 No Content\r\n\r\n'.codeUnits);
+            await socket.flush();
+          } finally {
+            socket.destroy();
+            await input.cancel();
+          }
+        });
+
+        final settings = SettingsStore()
+          ..socksPort = socksServer.port
+          ..watchdogEnabled = true
+          ..watchdogProxyUrl = 'http://127.0.0.1:${directServer.port}/proxy'
+          ..watchdogInternetUrl = 'http://127.0.0.1:${directServer.port}/direct'
+          ..watchdogCheckInternet = true;
+        app = AppController(
+          core: FakeCore(),
+          settings: settings,
+          logs: LogStore(persist: false),
+          enableSystemIntegration: false,
+        );
+        await app.init();
+        app.importText(
+          'vless://00000000-0000-4000-8000-000000000001@127.0.0.1:443#a',
+        );
+        await app.connect();
+        await app.watchdog.runCycle();
+      });
+
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(),
+            home: Scaffold(body: StatusPanel(app: app)),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Watchdog'), findsOneWidget);
+        expect(find.textContaining('Watching'), findsNothing);
+        expect(find.textContaining('Watchdog · Idle'), findsNothing);
+        expect(find.textContaining(RegExp(r'^direct \d+ ms$')), findsOneWidget);
+        expect(find.textContaining(RegExp(r'^proxy \d+ ms$')), findsOneWidget);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() async {
+          await app.shutdown();
+          app.dispose();
+          await socksServer.close();
+          await directServer.close();
+        });
+      }
+    },
+  );
+}

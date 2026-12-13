@@ -6,6 +6,7 @@ import '../../theme/tokens.dart';
 import '../actions.dart';
 import '../map/world_map.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/controls.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/glass.dart';
 import '../widgets/toolbar.dart';
@@ -14,8 +15,9 @@ import 'bottom_row.dart';
 import 'status_panel.dart';
 
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key, required this.app});
+  const HomeScreen({super.key, required this.app, this.onOpenSettings});
   final AppController app;
+  final VoidCallback? onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +56,7 @@ class HomeScreen extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _Toolbar(app: app),
+                _Toolbar(app: app, onOpenSettings: onOpenSettings),
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
@@ -177,11 +179,14 @@ class _PrimaryButton extends StatelessWidget {
 }
 
 class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.app});
+  const _Toolbar({required this.app, this.onOpenSettings});
   final AppController app;
+  final VoidCallback? onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
+    final watchdogOn = app.settings.watchdogEnabled;
+    final watchdogSummary = app.watchdog.snapshot.summary(enabled: watchdogOn);
     return PageToolbar(
       title: 'Home',
       bordered: false,
@@ -191,6 +196,36 @@ class _Toolbar extends StatelessWidget {
             completed: app.latencyCompleted,
             total: app.latencyTotal,
           ),
+        AppMenu(
+          alignRight: true,
+          minWidth: 210,
+          items: [
+            AppMenuItem(
+              label: watchdogOn ? 'Turn watchdog off' : 'Turn watchdog on',
+              icon: AppIcons.activity,
+              onTap: app.toggleWatchdog,
+            ),
+            AppMenuItem(
+              label: app.watchdog.busy ? 'Checking…' : 'Check now',
+              icon: AppIcons.refresh,
+              onTap: watchdogOn && !app.watchdog.busy
+                  ? app.checkWatchdogNow
+                  : null,
+            ),
+            if (onOpenSettings != null)
+              AppMenuItem(
+                label: 'Watchdog settings…',
+                icon: AppIcons.settings,
+                onTap: onOpenSettings,
+              ),
+          ],
+          builder: (context, open, toggle) => ToolbarButton(
+            icon: AppIcons.activity,
+            tooltip: 'Watchdog · $watchdogSummary',
+            active: watchdogOn || open,
+            onTap: toggle,
+          ),
+        ),
         ToolbarButton(
           icon: app.testingLatency ? AppIcons.stop : AppIcons.bolt,
           tooltip: app.testingLatency ? 'Stop ping checks' : 'Test latency',

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/latency.dart';
 import '../models/log_entry.dart';
 
 enum ConnectionMode {
@@ -63,10 +64,34 @@ class SettingsStore extends ChangeNotifier {
   int pingTimeoutSeconds = 8;
   int pingAttempts = 2;
 
-  void _validatePingSettings() {
+  bool watchdogEnabled = false;
+  int watchdogIntervalSeconds = 30;
+  String watchdogProxyUrl = kDefaultProbeUrl;
+  bool watchdogCheckInternet = true;
+  String watchdogInternetUrl = kDefaultProbeUrl;
+  int watchdogTimeoutSeconds = 6;
+  int watchdogFailures = 2;
+  bool watchdogAutoSwitch = true;
+  bool watchdogRequireInternet = true;
+  int watchdogCooldownSeconds = 60;
+  int watchdogCandidates = 0;
+
+  void _validateSettings() {
     pingConcurrency = pingConcurrency.clamp(1, 32);
     pingTimeoutSeconds = pingTimeoutSeconds.clamp(1, 60);
     pingAttempts = pingAttempts.clamp(1, 10);
+
+    watchdogIntervalSeconds = watchdogIntervalSeconds.clamp(5, 3600);
+    watchdogProxyUrl = isValidProbeUrl(watchdogProxyUrl)
+        ? watchdogProxyUrl.trim()
+        : kDefaultProbeUrl;
+    watchdogInternetUrl = isValidProbeUrl(watchdogInternetUrl)
+        ? watchdogInternetUrl.trim()
+        : kDefaultProbeUrl;
+    watchdogTimeoutSeconds = watchdogTimeoutSeconds.clamp(1, 60);
+    watchdogFailures = watchdogFailures.clamp(1, 20);
+    watchdogCooldownSeconds = watchdogCooldownSeconds.clamp(0, 3600);
+    watchdogCandidates = watchdogCandidates.clamp(0, 1000);
   }
 
   int socksPort = 10808;
@@ -108,20 +133,38 @@ class SettingsStore extends ChangeNotifier {
     pingConcurrency = p.getInt('pingConcurrency') ?? pingConcurrency;
     pingTimeoutSeconds = p.getInt('pingTimeoutSeconds') ?? pingTimeoutSeconds;
     pingAttempts = p.getInt('pingAttempts') ?? pingAttempts;
-    _validatePingSettings();
+    watchdogEnabled = p.getBool('watchdogEnabled') ?? watchdogEnabled;
+    watchdogIntervalSeconds =
+        p.getInt('watchdogIntervalSeconds') ?? watchdogIntervalSeconds;
+    watchdogProxyUrl = p.getString('watchdogProxyUrl') ?? watchdogProxyUrl;
+    watchdogCheckInternet =
+        p.getBool('watchdogCheckInternet') ?? watchdogCheckInternet;
+    watchdogInternetUrl =
+        p.getString('watchdogInternetUrl') ?? watchdogInternetUrl;
+    watchdogTimeoutSeconds =
+        p.getInt('watchdogTimeoutSeconds') ?? watchdogTimeoutSeconds;
+    watchdogFailures = p.getInt('watchdogFailures') ?? watchdogFailures;
+    watchdogAutoSwitch = p.getBool('watchdogAutoSwitch') ?? watchdogAutoSwitch;
+    watchdogRequireInternet =
+        p.getBool('watchdogRequireInternet') ?? watchdogRequireInternet;
+    watchdogCooldownSeconds =
+        p.getInt('watchdogCooldownSeconds') ?? watchdogCooldownSeconds;
+    watchdogCandidates = p.getInt('watchdogCandidates') ?? watchdogCandidates;
+    _validateSettings();
     socksPort = p.getInt('socksPort') ?? socksPort;
     httpPort = p.getInt('httpPort') ?? httpPort;
     allowLan = p.getBool('allowLan') ?? allowLan;
     logLevel = pick(CoreLogLevel.values, 'logLevel', logLevel);
     launchAtLogin = p.getBool('launchAtLogin') ?? launchAtLogin;
     showInMenuBar = p.getBool('showInMenuBar') ?? showInMenuBar;
+    _validateSettings();
     notifyListeners();
   }
 
   /// Applies [change] and persists every field.
   void update(void Function(SettingsStore s) change) {
     change(this);
-    _validatePingSettings();
+    _validateSettings();
     notifyListeners();
     final p = _prefs;
     if (p == null) return;
@@ -138,6 +181,17 @@ class SettingsStore extends ChangeNotifier {
       ..setInt('pingConcurrency', pingConcurrency)
       ..setInt('pingTimeoutSeconds', pingTimeoutSeconds)
       ..setInt('pingAttempts', pingAttempts)
+      ..setBool('watchdogEnabled', watchdogEnabled)
+      ..setInt('watchdogIntervalSeconds', watchdogIntervalSeconds)
+      ..setString('watchdogProxyUrl', watchdogProxyUrl)
+      ..setBool('watchdogCheckInternet', watchdogCheckInternet)
+      ..setString('watchdogInternetUrl', watchdogInternetUrl)
+      ..setInt('watchdogTimeoutSeconds', watchdogTimeoutSeconds)
+      ..setInt('watchdogFailures', watchdogFailures)
+      ..setBool('watchdogAutoSwitch', watchdogAutoSwitch)
+      ..setBool('watchdogRequireInternet', watchdogRequireInternet)
+      ..setInt('watchdogCooldownSeconds', watchdogCooldownSeconds)
+      ..setInt('watchdogCandidates', watchdogCandidates)
       ..setInt('socksPort', socksPort)
       ..setInt('httpPort', httpPort)
       ..setBool('allowLan', allowLan)

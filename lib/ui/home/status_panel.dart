@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/watchdog.dart';
 import '../../state/app_controller.dart';
 import '../../theme/tokens.dart';
 import '../widgets/app_icon.dart';
@@ -69,14 +70,18 @@ class StatusPanel extends StatelessWidget {
               child: connected
                   ? _SessionLine(app: app)
                   : Text(
-                      key: ValueKey('$status${app.coreInstallProgress != null}'),
+                      key: ValueKey(
+                        '$status${app.coreInstallProgress != null}',
+                      ),
                       switch (status) {
-                        ConnectionStatus.connecting when app.coreInstallProgress != null =>
+                        ConnectionStatus.connecting
+                            when app.coreInstallProgress != null =>
                           'Downloading Xray-core… ${(app.coreInstallProgress! * 100).round()}%',
                         ConnectionStatus.connecting =>
                           'Establishing tunnel to ${app.selected?.shortName ?? ''}',
                         ConnectionStatus.disconnecting => 'Closing the tunnel',
-                        _ when app.servers.isEmpty => 'Add a subscription to get started',
+                        _ when app.servers.isEmpty =>
+                          'Add a subscription to get started',
                         _ => 'Click Connect to route traffic through Xray',
                       },
                       style: const TextStyle(
@@ -85,8 +90,141 @@ class StatusPanel extends StatelessWidget {
                       ),
                     ),
             ),
+            const SizedBox(height: 10),
+            _WatchdogLine(app: app),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _WatchdogLine extends StatelessWidget {
+  const _WatchdogLine({required this.app});
+  final AppController app;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = app.settings.watchdogEnabled;
+    final snap = app.watchdog.snapshot;
+    final showIdle =
+        !enabled || (snap.state == WatchdogState.idle && !app.isConnected);
+
+    if (showIdle) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: AppColors.disabledDot,
+            ),
+          ),
+          const SizedBox(width: 6),
+          const Text(
+            'Watchdog · Idle',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: AppColors.label,
+            ),
+          ),
+        ],
+      );
+    }
+
+    final dotColor = switch (snap.state) {
+      WatchdogState.ok => AppColors.primary,
+      WatchdogState.idle || WatchdogState.off => AppColors.disabledDot,
+      WatchdogState.degraded ||
+      WatchdogState.switching ||
+      WatchdogState.noInternet => AppColors2.warning,
+      WatchdogState.down || WatchdogState.exhausted => AppColors2.error,
+    };
+    final showStateLabel =
+        snap.state != WatchdogState.ok && snap.state != WatchdogState.idle;
+    final heading = showStateLabel
+        ? 'Watchdog · ${snap.state.label}'
+        : 'Watchdog';
+    final timer = snap.nextCheckLabel(DateTime.now(), enabled: true);
+
+    Widget pingText(String label, bool? ok, int? ms, Color failColor) {
+      final (value, color) = switch (ok) {
+        true when ms != null => ('$ms ms', AppColors.onSurfaceVariant),
+        false => ('down', failColor),
+        _ => ('—', AppColors.label),
+      };
+      return Text(
+        '$label $value',
+        style: TextStyle(fontSize: 12, color: color, fontFeatures: kTabular),
+      );
+    }
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 520),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 4,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: dotColor,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    heading,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: snap.state == WatchdogState.idle
+                          ? AppColors.label
+                          : dotColor,
+                    ),
+                  ),
+                ],
+              ),
+              if (app.settings.watchdogCheckInternet)
+                pingText(
+                  'direct',
+                  snap.internetOk,
+                  snap.internetMs,
+                  AppColors2.warning,
+                ),
+              pingText('proxy', snap.proxyOk, snap.proxyMs, AppColors2.error),
+              Text(
+                timer,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.sectionLabel,
+                  fontFeatures: kTabular,
+                ),
+              ),
+            ],
+          ),
+          if (snap.message.isNotEmpty) ...[
+            const SizedBox(height: 3),
+            Text(
+              snap.message,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 11, color: AppColors.label),
+            ),
+          ],
+        ],
       ),
     );
   }
