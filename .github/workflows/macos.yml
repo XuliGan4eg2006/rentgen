@@ -1,0 +1,66 @@
+# Builds the macOS app when a tag is pushed, or by hand from the Actions tab.
+#
+# The result is an ad-hoc signed, universal (Apple Silicon + Intel) rentgen.app,
+# zipped and attached to the run as the "rentgen-macos-<ref>" artifact. It is
+# not signed with an Apple certificate: macOS asks before opening it the first
+# time.
+name: macOS
+
+on:
+  push:
+    tags: ['*']
+  workflow_dispatch:
+
+# Re-pushing the same tag cancels the older run of it.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Keep in step with the Flutter used locally (`flutter --version`).
+  FLUTTER_VERSION: 3.50.1
+
+jobs:
+  build:
+    name: Build for macOS
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      - name: Build
+        run: flutter build macos --release
+
+      - name: Package
+        # The app goes in a zip of its own, so the bundle and its permissions
+        # survive the download (artifact uploads do not keep either).
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/macos/Build/Products/Release/rentgen.app \
+            "rentgen-macos-${GITHUB_REF_NAME}.zip"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: rentgen-macos-${{ github.ref_name }}
+          path: rentgen-macos-*.zip
+          if-no-files-found: error
