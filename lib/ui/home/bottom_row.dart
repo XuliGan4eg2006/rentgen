@@ -26,7 +26,10 @@ class BottomRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, c) {
-        final speeds = SpeedsCard(sample: app.traffic);
+        final speeds = SpeedsCard(
+          sample: app.traffic,
+          history: app.trafficHistory,
+        );
         final picker = ServerPicker(app: app);
         final button = ConnectButton(app: app);
 
@@ -67,22 +70,31 @@ class BottomRow extends StatelessWidget {
   }
 }
 
+/// Download and upload rates, each above the graph of its last minute.
 class SpeedsCard extends StatelessWidget {
-  const SpeedsCard({super.key, required this.sample});
+  const SpeedsCard({super.key, required this.sample, this.history = const []});
   final TrafficSample? sample;
+
+  /// Recent samples, oldest first (see [AppController.trafficHistory]).
+  final List<TrafficSample> history;
 
   @override
   Widget build(BuildContext context) {
+    // Nothing to draw (and no rates) while there is no connection.
+    final List<TrafficSample> shown = sample == null ? const [] : history;
     return Glass(
       color: AppColors.surfaceCard,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
             child: _Speed(
               icon: AppIcons.arrowDown,
               label: 'Download',
               value: sample == null ? '—' : formatSpeed(sample!.downBps),
+              color: AppColors.primary,
+              samples: [for (final s in shown) s.downBps],
             ),
           ),
           const SizedBox(width: 16),
@@ -93,6 +105,8 @@ class SpeedsCard extends StatelessWidget {
               icon: AppIcons.arrowUp,
               label: 'Upload',
               value: sample == null ? '—' : formatSpeed(sample!.upBps),
+              color: AppColors2.warning,
+              samples: [for (final s in shown) s.upBps],
             ),
           ),
         ],
@@ -101,17 +115,25 @@ class SpeedsCard extends StatelessWidget {
   }
 }
 
+/// A rate with the graph of its recent samples underneath.
 class _Speed extends StatelessWidget {
-  const _Speed({required this.icon, required this.label, required this.value});
+  const _Speed({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+    required this.samples,
+  });
   final AppIcons icon;
   final String label;
   final String value;
+  final Color color;
+  final List<double> samples;
 
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
@@ -145,9 +167,143 @@ class _Speed extends StatelessWidget {
             ),
           ),
         ),
+        const SizedBox(height: 10),
+        TrafficGraph(samples: samples, color: color),
       ],
     );
   }
+}
+
+/// A sparkline of one traffic direction: the newest sample at the right
+/// edge, zero on the baseline and the busiest sample of the window on top.
+class TrafficGraph extends StatelessWidget {
+  const TrafficGraph({
+    super.key,
+    required this.samples,
+    required this.color,
+    this.height = 34,
+    this.maxSamples = AppController.trafficHistoryLength,
+  });
+
+  /// Bytes per second, oldest first.
+  final List<double> samples;
+  final Color color;
+  final double height;
+
+  /// The width of the window in samples; fewer samples sit at the right.
+  final int maxSamples;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: height,
+      child: CustomPaint(
+        painter: TrafficGraphPainter(
+          samples: samples,
+          maxSamples: maxSamples,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+class TrafficGraphPainter extends CustomPainter {
+  const TrafficGraphPainter({
+    required this.samples,
+    required this.maxSamples,
+    required this.color,
+  });
+
+  /// Bytes per second, oldest first.
+  final List<double> samples;
+
+  /// The width of the window in samples; fewer samples sit at the right.
+  final int maxSamples;
+  final Color color;
+
+  static const stroke = 1.5;
+
+  /// Keeps the stroke inside the widget and above the baseline.
+  static double _top(Size size) => stroke / 2;
+  static double _bottom(Size size) => size.height - 1;
+
+  /// Where each sample is drawn in [size] (see [TrafficGraph]).
+  List<Offset> points(Size size) {
+    if (samples.isEmpty) return const [];
+    var peak = 0.0;
+    for (final value in samples) {
+      if (value > peak) peak = value;
+    }
+    final step = maxSamples > 1 ? size.width / (maxSamples - 1) : size.width;
+    final top = _top(size), bottom = _bottom(size);
+    return [
+      for (final (i, value) in samples.indexed)
+        Offset(
+          size.width - (samples.length - 1 - i) * step,
+          peak <= 0 ? bottom : bottom - (bottom - top) * value / peak,
+        ),
+    ];
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final baseline = _bottom(size);
+    canvas.drawLine(
+      Offset(0, baseline),
+      Offset(size.width, baseline),
+      Paint()..color = AppColors.outline,
+    );
+    final p = points(size);
+    if (p.isEmpty) return;
+
+    // Through the midpoint between each pair, so the line stays smooth.
+    final line = Path();
+    if (p.length == 1) {
+      line
+        ..moveTo(p[0].dx - 3, p[0].dy)
+        ..lineTo(p[0].dx, p[0].dy);
+    } else {
+      line.moveTo(p[0].dx, p[0].dy);
+      for (var i = 1; i < p.length - 1; i++) {
+        final mid = Offset(
+          (p[i].dx + p[i + 1].dx) / 2,
+          (p[i].dy + p[i + 1].dy) / 2,
+        );
+        line.quadraticBezierTo(p[i].dx, p[i].dy, mid.dx, mid.dy);
+      }
+      line.lineTo(p.last.dx, p.last.dy);
+    }
+
+    final area = Path.from(line)
+      ..lineTo(p.last.dx, baseline)
+      ..lineTo(p[0].dx, baseline)
+      ..close();
+    canvas.drawPath(
+      area,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [color.withValues(alpha: 0.3), color.withValues(alpha: 0)],
+        ).createShader(Offset.zero & size),
+    );
+    canvas.drawPath(
+      line,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(TrafficGraphPainter old) =>
+      old.samples != samples ||
+      old.maxSamples != maxSamples ||
+      old.color != color;
 }
 
 class CountryAvatar extends StatelessWidget {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -94,6 +95,10 @@ class AppController extends ChangeNotifier {
         _core.traffic.listen((s) {
           if (_status != ConnectionStatus.connected) return;
           _traffic = s;
+          if (_trafficHistory.length == trafficHistoryLength) {
+            _trafficHistory.removeAt(0);
+          }
+          _trafficHistory.add(s);
           notifyListeners();
         }),
       )
@@ -211,6 +216,15 @@ class AppController extends ChangeNotifier {
   TrafficSample? _traffic;
   TrafficSample? get traffic => isConnected ? _traffic : null;
 
+  /// How many one-second samples [trafficHistory] keeps (one minute).
+  static const trafficHistoryLength = 60;
+  final List<TrafficSample> _trafficHistory = [];
+
+  /// The last [trafficHistoryLength] traffic samples of the current session,
+  /// oldest first; empty while disconnected.
+  List<TrafficSample> get trafficHistory =>
+      UnmodifiableListView(_trafficHistory);
+
   bool testingLatency = false;
   final _pingStates = <String, PingStatus>{};
   int latencyCompleted = 0;
@@ -253,6 +267,7 @@ class AppController extends ChangeNotifier {
       _say('Add a subscription or server first');
       return;
     }
+    _trafficHistory.clear();
     _status = ConnectionStatus.connecting;
     notifyListeners();
     _syncTray();
@@ -371,6 +386,7 @@ class AppController extends ChangeNotifier {
     _clock = null;
     _connectedAt = null;
     _traffic = null;
+    _trafficHistory.clear();
     exitIp = null;
   }
 

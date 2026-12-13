@@ -34,4 +34,9 @@ class FakeCore implements ProxyCore {
   Future<void> stop() async {
     _running = false;
   }
+
+  /// Delivers a traffic sample as the real core does, about once a second
+  /// while running.
+  void emitTraffic(double downBps, double upBps) =>
+      _traffic.add(TrafficSample(downBps, upBps));
 }
