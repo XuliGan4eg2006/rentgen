@@ -12,7 +12,6 @@ import '../widgets/glass.dart';
 import '../widgets/toolbar.dart';
 import '../widgets/ping.dart';
 import 'bottom_row.dart';
-import 'status_panel.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key, required this.app, this.onOpenSettings});
@@ -60,16 +59,14 @@ class HomeScreen extends StatelessWidget {
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        StatusPanel(app: app),
-                        const Spacer(),
-                        if (sel == null)
-                          _EmptyState(app: app)
-                        else
-                          BottomRow(app: app),
-                      ],
+                    // The connection and the watchdog are shown by the
+                    // sidebar, so the page itself only carries the map and
+                    // this row.
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      child: sel == null
+                          ? _EmptyState(app: app)
+                          : BottomRow(app: app),
                     ),
                   ),
                 ),

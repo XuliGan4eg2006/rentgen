@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/watchdog.dart';
 import '../../theme/tokens.dart';
 import '../widgets/app_icon.dart';
 import '../../state/app_controller.dart';
 import '../widgets/controls.dart';
-import '../widgets/dialogs.dart';
 import '../widgets/glass.dart';
 import 'window_chrome.dart';
 
@@ -66,12 +66,11 @@ class Sidebar extends StatelessWidget {
             const SizedBox(height: 2),
           ],
           const Expanded(child: WindowDragArea(child: SizedBox.expand())),
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            child: section == AppSection.home
-                ? _SubscriptionCard(key: const ValueKey('sub'), app: app)
-                : _StatusCard(key: const ValueKey('status'), app: app),
-          ),
+          // The connection block and the watchdog stay on every page, so the
+          // tunnel is visible from wherever you are.
+          _StatusCard(key: const Key('sidebar-status'), app: app),
+          const SizedBox(height: 8),
+          _WatchdogCard(key: const Key('sidebar-watchdog'), app: app),
         ],
       ),
     );
@@ -129,24 +128,54 @@ class _NavItem extends StatelessWidget {
   }
 }
 
-class _StatusCard extends StatelessWidget {
-  const _StatusCard({super.key, required this.app});
-  final AppController app;
+/// The bordered card used at the bottom of the sidebar.
+class _SidebarCard extends StatelessWidget {
+  const _SidebarCard({required this.child});
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final title = switch (app.status) {
-      ConnectionStatus.connected => 'Connected',
-      ConnectionStatus.connecting => 'Connecting…',
-      ConnectionStatus.disconnecting => 'Disconnecting…',
-      ConnectionStatus.disconnected => 'Not connected',
-    };
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         border: Border.all(color: AppColors.sidebarBorder),
         borderRadius: BorderRadius.circular(12),
       ),
+      child: child,
+    );
+  }
+}
+
+/// The connection block of the app: state, server, and while connected the
+/// session time and exit IP. It lives in the sidebar on every page.
+class _StatusCard extends StatelessWidget {
+  const _StatusCard({super.key, required this.app});
+  final AppController app;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = app.status;
+    final server = app.selected;
+    final title = switch (status) {
+      ConnectionStatus.connected => 'Connected',
+      ConnectionStatus.connecting => 'Connecting…',
+      ConnectionStatus.disconnecting => 'Disconnecting…',
+      ConnectionStatus.disconnected => 'Not connected',
+    };
+    // Under the server: the session while connected, otherwise what is going on.
+    final String? detail = switch (status) {
+      ConnectionStatus.connected => app.sessionLabel,
+      ConnectionStatus.connecting when app.coreInstallProgress != null =>
+        'Downloading Xray-core… ${(app.coreInstallProgress! * 100).round()}%',
+      ConnectionStatus.connecting => 'Establishing tunnel…',
+      ConnectionStatus.disconnecting => 'Closing the tunnel',
+      ConnectionStatus.disconnected when server == null =>
+        'Add a subscription to get started',
+      ConnectionStatus.disconnected => null,
+    };
+    final ip = app.isConnected ? app.exitIp : null;
+
+    return _SidebarCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -168,88 +197,143 @@ class _StatusCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            app.isConnected
-                ? '${app.selected?.shortName ?? ''} · ${app.sessionLabel}'
-                : app.selected?.shortName ?? 'No server selected',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 12,
-              color: AppColors.label,
-              fontFeatures: kTabular,
-            ),
-          ),
+          _line(server?.shortName ?? 'No server selected'),
+          if (detail != null) ...[const SizedBox(height: 4), _line(detail)],
+          if (ip != null) ...[const SizedBox(height: 4), _line('IP $ip')],
         ],
       ),
     );
   }
+
+  static Widget _line(String text) => Text(
+    text,
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style: const TextStyle(
+      fontSize: 12,
+      color: AppColors.label,
+      fontFeatures: kTabular,
+    ),
+  );
 }
 
-class _SubscriptionCard extends StatelessWidget {
-  const _SubscriptionCard({super.key, required this.app});
+/// The watchdog card of the sidebar: idle while the watchdog is off or has
+/// no connection to watch, otherwise the two probes and the next check.
+class _WatchdogCard extends StatelessWidget {
+  const _WatchdogCard({super.key, required this.app});
   final AppController app;
-
-  String _ago(DateTime? t) {
-    if (t == null) return 'never';
-    final d = DateTime.now().difference(t);
-    if (d.inMinutes < 1) return 'just now';
-    if (d.inHours < 1) return '${d.inMinutes} min ago';
-    if (d.inDays < 1) return '${d.inHours} h ago';
-    return '${d.inDays} d ago';
-  }
-
-  String _bytes(int b) {
-    if (b >= 1 << 30) return '${(b / (1 << 30)).toStringAsFixed(1)} GB';
-    if (b >= 1 << 20) return '${(b / (1 << 20)).toStringAsFixed(0)} MB';
-    return '${(b / 1024).toStringAsFixed(0)} KB';
-  }
 
   @override
   Widget build(BuildContext context) {
-    final subs = app.subscriptions;
-    final String title;
-    final List<String> lines;
-    if (subs.isEmpty) {
-      title = app.servers.isEmpty ? 'No subscription' : 'Manual servers';
-      lines = [app.servers.isEmpty ? 'Add one to get started' : '${app.servers.length} servers'];
-    } else if (subs.length == 1) {
-      final sub = subs.first;
-      final count = app.servers.where((x) => x.subscriptionId == sub.id).length;
-      title = sub.name;
-      lines = [
-        '$count servers · updated ${_ago(sub.updatedAt)}',
-        if (sub.total != null && sub.total! > 0)
-          '${_bytes((sub.upload ?? 0) + (sub.download ?? 0))} of ${_bytes(sub.total!)} used',
-        if (sub.expire != null)
-          'Expires ${sub.expire!.year}-${sub.expire!.month.toString().padLeft(2, '0')}-${sub.expire!.day.toString().padLeft(2, '0')}',
-      ];
-    } else {
-      title = '${subs.length} subscriptions';
-      lines = ['${app.servers.length} servers'];
+    final enabled = app.settings.watchdogEnabled;
+    final snap = app.watchdog.snapshot;
+    final state = snap.state;
+    if (!enabled || (state == WatchdogState.idle && !app.isConnected)) {
+      return _SidebarCard(child: _heading('Watchdog · Idle', AppColors.label));
     }
-    final card = Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        border: Border.all(color: AppColors.sidebarBorder),
-        borderRadius: BorderRadius.circular(12),
-      ),
+
+    final dotColor = switch (state) {
+      WatchdogState.ok => AppColors.primary,
+      WatchdogState.idle || WatchdogState.off => AppColors.disabledDot,
+      WatchdogState.degraded ||
+      WatchdogState.switching ||
+      WatchdogState.noInternet => AppColors2.warning,
+      WatchdogState.down || WatchdogState.exhausted => AppColors2.error,
+    };
+    final naming = state != WatchdogState.ok && state != WatchdogState.idle;
+    final headingColor = state == WatchdogState.idle
+        ? AppColors.label
+        : dotColor;
+
+    Widget probe(String label, bool? ok, int? ms, Color failColor) {
+      final (value, color) = switch (ok) {
+        true when ms != null => ('$ms ms', AppColors.onSurfaceVariant),
+        false => ('down', failColor),
+        _ => ('—', AppColors.label),
+      };
+      return _row(label, value, color);
+    }
+
+    return _SidebarCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title,
-              maxLines: 1,
+          _heading(
+            naming ? 'Watchdog · ${state.label}' : 'Watchdog',
+            headingColor,
+            dot: dotColor,
+          ),
+          if (app.settings.watchdogCheckInternet)
+            probe(
+              'Direct',
+              snap.internetOk,
+              snap.internetMs,
+              AppColors2.warning,
+            ),
+          probe('Proxy', snap.proxyOk, snap.proxyMs, AppColors2.error),
+          _row(
+            'Next check',
+            snap.nextCheckLabel(DateTime.now(), enabled: true),
+            AppColors.sectionLabel,
+          ),
+          if (snap.message.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              snap.message,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-          for (final l in lines) ...[
-            const SizedBox(height: 4),
-            Text(l, style: const TextStyle(fontSize: 12, color: AppColors.label)),
+              style: const TextStyle(fontSize: 11, color: AppColors.label),
+            ),
           ],
         ],
       ),
     );
-    if (app.servers.isNotEmpty) return card;
-    return Hoverable(onTap: () => showAddSubscriptionDialog(context, app), builder: (_, _, _) => card);
   }
+
+  /// The 7 px state dot and a title, in the title colour.
+  static Widget _heading(String text, Color color, {Color? dot}) => Row(
+    children: [
+      Container(
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: dot ?? AppColors.disabledDot,
+        ),
+      ),
+      const SizedBox(width: 6),
+      Flexible(
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: color,
+          ),
+        ),
+      ),
+    ],
+  );
+
+  /// A label on the left and its value on the right.
+  static Widget _row(String label, String value, Color color) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 12, color: AppColors.label),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          value,
+          style: TextStyle(fontSize: 12, color: color, fontFeatures: kTabular),
+        ),
+      ],
+    ),
+  );
 }

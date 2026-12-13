@@ -15,8 +15,8 @@ import 'package:rentgen/state/settings.dart';
 import 'package:rentgen/state/storage.dart';
 import 'package:rentgen/theme/tokens.dart';
 import 'package:rentgen/ui/home/home_screen.dart';
-import 'package:rentgen/ui/home/status_panel.dart';
 import 'package:rentgen/ui/settings/settings_screen.dart';
+import 'package:rentgen/ui/shell/sidebar.dart';
 
 import 'support/fake_core.dart';
 
@@ -422,20 +422,29 @@ void main() {
       addTearDown(tester.view.reset);
 
       var openedSettings = false;
+      // The sidebar carries the connection and watchdog cards on every page.
       await tester.pumpWidget(
         MaterialApp(
           theme: buildTheme(),
           home: Scaffold(
-            body: HomeScreen(
-              app: app,
-              onOpenSettings: () => openedSettings = true,
+            body: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Sidebar(section: AppSection.home, app: app, onSelect: (_) {}),
+                Expanded(
+                  child: HomeScreen(
+                    app: app,
+                    onOpenSettings: () => openedSettings = true,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
       );
       await tester.pump();
 
-      expect(find.byType(StatusPanel), findsOneWidget);
+      expect(find.byKey(const Key('sidebar-watchdog')), findsOneWidget);
       expect(find.text('Watchdog · Idle'), findsOneWidget);
       expect(find.textContaining('Watching'), findsNothing);
 
@@ -571,16 +580,25 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: buildTheme(),
-            home: Scaffold(body: StatusPanel(app: app)),
+            home: Scaffold(
+              body: Sidebar(
+                section: AppSection.home,
+                app: app,
+                onSelect: (_) {},
+              ),
+            ),
           ),
         );
         await tester.pump();
 
+        // On and connected: the two probes and the countdown, no "Watching".
         expect(find.text('Watchdog'), findsOneWidget);
         expect(find.textContaining('Watching'), findsNothing);
         expect(find.textContaining('Watchdog · Idle'), findsNothing);
-        expect(find.textContaining(RegExp(r'^direct \d+ ms$')), findsOneWidget);
-        expect(find.textContaining(RegExp(r'^proxy \d+ ms$')), findsOneWidget);
+        expect(find.text('Direct'), findsOneWidget);
+        expect(find.text('Proxy'), findsOneWidget);
+        expect(find.textContaining(RegExp(r'^\d+ ms$')), findsNWidgets(2));
+        expect(find.text('Next check'), findsOneWidget);
       } finally {
         await tester.pumpWidget(const SizedBox());
         await tester.runAsync(() async {
