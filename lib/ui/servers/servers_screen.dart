@@ -262,6 +262,12 @@ class _ServersScreenState extends State<ServersScreen> {
                           alignRight: true,
                           items: [
                             AppMenuItem(
+                              label: 'Edit…',
+                              icon: AppIcons.edit,
+                              onTap: () =>
+                                  showEditSubscriptionDialog(context, app, sub),
+                            ),
+                            AppMenuItem(
                               label: 'Update now',
                               icon: AppIcons.refresh,
                               onTap: () => app.updateSubscription(sub.id),

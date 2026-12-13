@@ -92,7 +92,16 @@ class SettingsStore extends ChangeNotifier {
     watchdogFailures = watchdogFailures.clamp(1, 20);
     watchdogCooldownSeconds = watchdogCooldownSeconds.clamp(0, 3600);
     watchdogCandidates = watchdogCandidates.clamp(0, 1000);
+    deviceId = isValidDeviceId(deviceId) ? deviceId.trim().toLowerCase() : '';
   }
+
+  /// Device id sent as `X-Hwid` by the Happ header preset. Some providers
+  /// tie a subscription to it; empty means one is made on first use.
+  static final _deviceIdRe = RegExp(r'^[0-9a-fA-F]{1,64}$');
+  static bool isValidDeviceId(String value) =>
+      value.trim().isEmpty || _deviceIdRe.hasMatch(value.trim());
+
+  String deviceId = '';
 
   int socksPort = 10808;
   int httpPort = 10809;
@@ -157,6 +166,7 @@ class SettingsStore extends ChangeNotifier {
     logLevel = pick(CoreLogLevel.values, 'logLevel', logLevel);
     launchAtLogin = p.getBool('launchAtLogin') ?? launchAtLogin;
     showInMenuBar = p.getBool('showInMenuBar') ?? showInMenuBar;
+    deviceId = p.getString('deviceId') ?? deviceId;
     _validateSettings();
     notifyListeners();
   }
@@ -197,6 +207,7 @@ class SettingsStore extends ChangeNotifier {
       ..setBool('allowLan', allowLan)
       ..setString('logLevel', logLevel.name)
       ..setBool('launchAtLogin', launchAtLogin)
-      ..setBool('showInMenuBar', showInMenuBar);
+      ..setBool('showInMenuBar', showInMenuBar)
+      ..setString('deviceId', deviceId);
   }
 }

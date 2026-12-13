@@ -541,7 +541,40 @@ class AppController extends ChangeNotifier {
   String _newId() =>
       '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${Random().nextInt(1 << 20).toRadixString(36)}';
 
-  Future<HttpResult> _fetch(Uri uri) async {
+  /// This installation's device id, sent as `X-Hwid` by the Happ header
+  /// preset. One per installation: a fresh id on every fetch would look
+  /// like a new device each time.
+  String get deviceId {
+    var id = settings.deviceId.trim();
+    if (id.isEmpty) {
+      final random = Random.secure();
+      id = List.generate(
+        16,
+        (_) => random.nextInt(16).toRadixString(16),
+      ).join();
+      settings.update((s) => s.deviceId = id);
+    }
+    return id;
+  }
+
+  /// Headers sent for [sub]. A value of `auto` is replaced with the public
+  /// IP the provider will see (the exit node while connected), and dropped
+  /// while that is unknown.
+  Map<String, String> _requestHeaders(Subscription sub) {
+    final publicIp = isConnected ? (exitIp ?? userGeo?.ip) : userGeo?.ip;
+    return {
+      for (final entry in sanitizeRequestHeaders(sub.headers).entries)
+        if (entry.value.trim().toLowerCase() != 'auto')
+          entry.key: entry.value
+        else if (publicIp != null && publicIp.isNotEmpty)
+          entry.key: publicIp,
+    };
+  }
+
+  Future<HttpResult> _fetch(
+    Uri uri, {
+    Map<String, String> headers = const {},
+  }) async {
     // Try through the tunnel first when connected (the panel may be blocked locally).
     final ports = [if (isConnected) settings.httpPort, null];
     Object? lastError;
@@ -551,6 +584,7 @@ class AppController extends ChangeNotifier {
           uri,
           proxyPort: port,
           timeout: const Duration(seconds: 25),
+          headers: headers,
         );
         if (r.statusCode == 200) return r;
         lastError = HttpException('HTTP ${r.statusCode}', uri: uri);
@@ -561,7 +595,11 @@ class AppController extends ChangeNotifier {
     throw lastError ?? const HttpException('Request failed');
   }
 
-  Future<ImportResult> addSubscription(String url, {String? name}) async {
+  Future<ImportResult> addSubscription(
+    String url, {
+    String? name,
+    Map<String, String> headers = const {},
+  }) async {
     final uri = Uri.tryParse(url.trim());
     if (uri == null ||
         !uri.hasScheme ||
@@ -572,6 +610,7 @@ class AppController extends ChangeNotifier {
       id: _newId(),
       name: name?.trim().isNotEmpty == true ? name!.trim() : uri.host,
       url: url.trim(),
+      headers: sanitizeRequestHeaders(headers),
     );
     final r = await _refresh(sub, userNamed: name?.trim().isNotEmpty == true);
     _subscriptions = [..._subscriptions, sub];
@@ -580,11 +619,42 @@ class AppController extends ChangeNotifier {
     return r;
   }
 
+  /// Changes the name, URL and request headers of a subscription. Returns
+  /// the first problem with the new values, or null once saved; the
+  /// subscription itself is not refetched (see [updateSubscription]).
+  String? updateSubscriptionSettings(
+    String id, {
+    required String name,
+    required String url,
+    Map<String, String> headers = const {},
+  }) {
+    final sub = subscriptionById(id);
+    if (sub == null) return 'The subscription no longer exists';
+    final trimmedName = name.trim();
+    if (trimmedName.isEmpty) return 'Enter a name';
+    final trimmedUrl = url.trim();
+    final uri = Uri.tryParse(trimmedUrl);
+    if (uri == null ||
+        !uri.hasScheme ||
+        !(uri.scheme == 'http' || uri.scheme == 'https') ||
+        uri.host.isEmpty) {
+      return 'Enter an http(s) subscription URL';
+    }
+    sub.name = trimmedName;
+    sub.url = trimmedUrl;
+    sub.headers
+      ..clear()
+      ..addAll(sanitizeRequestHeaders(headers));
+    _persist();
+    notifyListeners();
+    return null;
+  }
+
   Future<ImportResult> _refresh(
     Subscription sub, {
     bool userNamed = true,
   }) async {
-    final res = await _fetch(Uri.parse(sub.url));
+    final res = await _fetch(Uri.parse(sub.url), headers: _requestHeaders(sub));
     final meta = parseSubscriptionHeaders((h) => res.headers.value(h));
     final parsed = parseProfiles(res.text, subscriptionId: sub.id);
     if (parsed.servers.isEmpty) {

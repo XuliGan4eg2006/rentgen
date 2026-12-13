@@ -298,7 +298,8 @@ class Subscription {
     this.total,
     this.expire,
     this.lastError,
-  });
+    Map<String, String>? headers,
+  }) : headers = headers ?? <String, String>{};
 
   final String id;
   String name;
@@ -310,6 +311,10 @@ class Subscription {
   int? total;
   DateTime? expire;
   String? lastError;
+
+  /// Extra request headers sent when the subscription is fetched, by
+  /// lowercase name. Empty means the app default alone (`User-Agent`).
+  final Map<String, String> headers;
 
   bool get isDue =>
       updatedAt == null ||
@@ -327,6 +332,7 @@ class Subscription {
     'total': ?total,
     'expire': expire?.millisecondsSinceEpoch,
     'lastError': ?lastError,
+    'headers': headers,
   };
 
   static Subscription fromJson(Map<String, dynamic> j) => Subscription(
@@ -344,5 +350,16 @@ class Subscription {
         ? null
         : DateTime.fromMillisecondsSinceEpoch(j['expire'] as int),
     lastError: j['lastError'] as String?,
+    headers: _readHeaders(j['headers']),
   );
+
+  /// Stored headers, dropping anything that is not a string pair.
+  static Map<String, String> _readHeaders(Object? stored) {
+    if (stored is! Map) return <String, String>{};
+    return {
+      for (final entry in stored.entries)
+        if (entry.key is String && entry.value is String)
+          entry.key as String: entry.value as String,
+    };
+  }
 }

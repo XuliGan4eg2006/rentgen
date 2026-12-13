@@ -439,6 +439,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     ]),
+    _Section('SUBSCRIPTIONS', [
+      _Row(
+        'Device ID (X-Hwid)',
+        description: 'Used by the Happ header preset. Leave empty to generate.',
+        AppTextField(
+          value: s.deviceId,
+          width: 170,
+          validator: SettingsStore.isValidDeviceId,
+          onCommit: (v) => s.update((s) => s.deviceId = v.trim().toLowerCase()),
+        ),
+      ),
+    ]),
   ];
 
   @override

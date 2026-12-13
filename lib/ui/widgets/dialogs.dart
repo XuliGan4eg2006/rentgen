@@ -1,7 +1,13 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../core/http.dart';
+import '../../core/subscription_headers.dart';
 import '../../models/server.dart';
 import '../../state/app_controller.dart';
 import '../../theme/tokens.dart';
@@ -320,6 +326,86 @@ Widget _errorText(String? e) => AnimatedSize(
             ),
     );
 
+/// First problem with the `Name: value` lines in [text], or null.
+String? _headersProblem(String text) {
+  for (final line in const LineSplitter().convert(text)) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) continue;
+    final problem = headerLineError(trimmed);
+    if (problem != null) return problem;
+  }
+  return null;
+}
+
+/// The request headers of a subscription: a toggle, the Happ preset and a
+/// `Name: value` editor. [shown] is kept by the dialog so it can open the
+/// editor itself (a provider that only answers a specific app).
+class _HeadersEditor extends StatelessWidget {
+  const _HeadersEditor({
+    required this.controller,
+    required this.app,
+    required this.shown,
+    required this.onToggle,
+  });
+  final TextEditingController controller;
+  final AppController app;
+  final bool shown;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    // What the editor holds, valid or not: an invalid line is reported on save.
+    final lines = const LineSplitter()
+        .convert(controller.text)
+        .where((line) => line.trim().isNotEmpty)
+        .length;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(right: 4),
+              child: Text(
+                'Request headers',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+              ),
+            ),
+            SmallButton(
+              label: shown ? 'Hide' : (lines > 0 ? 'Show · $lines set' : 'Show'),
+              onTap: onToggle,
+            ),
+            if (shown)
+              SmallButton(
+                label: 'Use Happ headers',
+                onTap: () => controller.text = formatHeaderLines(happRequestHeaders(app.deviceId)),
+              ),
+          ],
+        ),
+        if (shown) ...[
+          const SizedBox(height: 8),
+          _Field(
+            controller: controller,
+            hint: 'User-Agent: Happ/3.13.0',
+            mono: true,
+            maxLines: 7,
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'One "Name: value" per line, sent whenever the subscription is fetched. '
+            'The value auto is replaced with your public IP.',
+            style: TextStyle(fontSize: 11, color: AppColors.label),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 Future<void> showAddSubscriptionDialog(BuildContext context, AppController app, {String? initialUrl}) {
   return _show<void>(context, _AddSubscription(app: app, initialUrl: initialUrl));
 }
@@ -336,6 +422,8 @@ class _AddSubscription extends StatefulWidget {
 class _AddSubscriptionState extends State<_AddSubscription> {
   late final _url = TextEditingController(text: widget.initialUrl);
   final _name = TextEditingController();
+  final _headers = TextEditingController();
+  bool _showHeaders = false;
   bool _busy = false;
   String? _error;
 
@@ -343,24 +431,47 @@ class _AddSubscriptionState extends State<_AddSubscription> {
   void dispose() {
     _url.dispose();
     _name.dispose();
+    _headers.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
+    final problem = _headersProblem(_headers.text);
+    if (problem != null) {
+      setState(() {
+        _showHeaders = true;
+        _error = 'Request headers: $problem';
+      });
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final r = await widget.app.addSubscription(_url.text, name: _name.text);
+      final r = await widget.app.addSubscription(
+        _url.text,
+        name: _name.text,
+        headers: parseHeaderLines(_headers.text),
+      );
       if (!mounted) return;
       Navigator.pop(context);
       showToast(context, 'Added ${r.added} server${r.added == 1 ? '' : 's'}');
     } catch (e) {
       if (mounted) {
+        final status = e is HttpException && e.message.startsWith('HTTP ')
+            ? e.message
+            : null;
         setState(() {
           _busy = false;
-          _error = e is FormatException ? e.message : '$e';
+          if (status != null) {
+            // The usual reason a provider refuses: it only answers its own app.
+            _showHeaders = true;
+            _error = '$status — check the URL, the request headers, or the '
+                'HWID/IP they are tied to';
+          } else {
+            _error = e is FormatException ? e.message : '$e';
+          }
         });
       }
     }
@@ -380,6 +491,13 @@ class _AddSubscriptionState extends State<_AddSubscription> {
           _Field(controller: _url, hint: 'https://…', mono: true, autofocus: true, onSubmitted: _submit),
           const SizedBox(height: 10),
           _Field(controller: _name, hint: 'Name (optional — taken from the subscription)', onSubmitted: _submit),
+          const SizedBox(height: 14),
+          _HeadersEditor(
+            controller: _headers,
+            app: widget.app,
+            shown: _showHeaders,
+            onToggle: () => setState(() => _showHeaders = !_showHeaders),
+          ),
           _errorText(_error),
           const SizedBox(height: 18),
           Row(
@@ -388,6 +506,101 @@ class _AddSubscriptionState extends State<_AddSubscription> {
               SmallButton(label: 'Cancel', onTap: () => Navigator.pop(context)),
               const SizedBox(width: 8),
               _PrimaryAction(label: _busy ? 'Loading…' : 'Add', busy: _busy, onTap: _submit),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> showEditSubscriptionDialog(BuildContext context, AppController app, Subscription subscription) {
+  return _show<void>(context, _EditSubscription(app: app, subscription: subscription));
+}
+
+/// Name, URL and request headers of an existing subscription. A changed URL
+/// or header set is refetched right away; a rename only is not.
+class _EditSubscription extends StatefulWidget {
+  const _EditSubscription({required this.app, required this.subscription});
+  final AppController app;
+  final Subscription subscription;
+
+  @override
+  State<_EditSubscription> createState() => _EditSubscriptionState();
+}
+
+class _EditSubscriptionState extends State<_EditSubscription> {
+  late final _url = TextEditingController(text: widget.subscription.url);
+  late final _name = TextEditingController(text: widget.subscription.name);
+  late final _headers = TextEditingController(text: formatHeaderLines(widget.subscription.headers));
+  late bool _showHeaders = widget.subscription.headers.isNotEmpty;
+  String? _error;
+
+  @override
+  void dispose() {
+    _url.dispose();
+    _name.dispose();
+    _headers.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final problem = _headersProblem(_headers.text);
+    if (problem != null) {
+      setState(() {
+        _showHeaders = true;
+        _error = 'Request headers: $problem';
+      });
+      return;
+    }
+    final sub = widget.subscription;
+    final urlBefore = sub.url;
+    final headersBefore = formatHeaderLines(sub.headers);
+    final error = widget.app.updateSubscriptionSettings(
+      sub.id,
+      name: _name.text,
+      url: _url.text,
+      headers: parseHeaderLines(_headers.text),
+    );
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
+    final fetchChanged = sub.url != urlBefore || formatHeaderLines(sub.headers) != headersBefore;
+    Navigator.pop(context);
+    showToast(context, fetchChanged ? 'Saved — updating ${sub.name}…' : 'Saved ${sub.name}');
+    if (fetchChanged) unawaited(widget.app.updateSubscription(sub.id));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _DialogFrame(
+      width: 440,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _dialogHeader(context, 'Edit subscription',
+              subtitle: 'Headers are sent each time the subscription is fetched.'),
+          const SizedBox(height: 16),
+          _Field(controller: _name, hint: 'Name', autofocus: true, onSubmitted: _save),
+          const SizedBox(height: 10),
+          _Field(controller: _url, hint: 'https://…', mono: true, onSubmitted: _save),
+          const SizedBox(height: 14),
+          _HeadersEditor(
+            controller: _headers,
+            app: widget.app,
+            shown: _showHeaders,
+            onToggle: () => setState(() => _showHeaders = !_showHeaders),
+          ),
+          _errorText(_error),
+          const SizedBox(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              SmallButton(label: 'Cancel', onTap: () => Navigator.pop(context)),
+              const SizedBox(width: 8),
+              _PrimaryAction(label: 'Save', onTap: _save),
             ],
           ),
         ],
