@@ -246,6 +246,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
+        'Pre-check other configs',
+        description:
+            'Test other servers in the background, so a dead one is swapped '
+            'for a server known to work without waiting for a probe',
+        AppSwitch(
+          label: 'Pre-check other configs',
+          value: s.watchdogHotSwap,
+          onChanged: (v) => s.update((s) => s.watchdogHotSwap = v),
+        ),
+      ),
+      _Row(
+        'Pre-check interval (seconds)',
+        description: '60–86400 seconds between background checks.',
+        AppTextField(
+          value: '${s.watchdogHotSwapIntervalSeconds}',
+          width: 72,
+          numeric: true,
+          validator: (v) => _inRange(v, 60, 86400),
+          onCommit: (v) =>
+              s.update((s) => s.watchdogHotSwapIntervalSeconds = int.parse(v)),
+        ),
+      ),
+      _Row(
         'Only switch while direct link works',
         description: 'Leave the current server alone if local internet is down',
         AppSwitch(

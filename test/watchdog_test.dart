@@ -49,6 +49,8 @@ void main() {
       expect(settings.watchdogRequireInternet, isTrue);
       expect(settings.watchdogCooldownSeconds, 60);
       expect(settings.watchdogCandidates, 0);
+      expect(settings.watchdogHotSwap, isTrue);
+      expect(settings.watchdogHotSwapIntervalSeconds, 300);
 
       settings.update((s) {
         s.watchdogEnabled = true;
@@ -62,6 +64,8 @@ void main() {
         s.watchdogRequireInternet = false;
         s.watchdogCooldownSeconds = 120;
         s.watchdogCandidates = 5;
+        s.watchdogHotSwap = false;
+        s.watchdogHotSwapIntervalSeconds = 900;
       });
 
       final restored = SettingsStore();
@@ -77,6 +81,8 @@ void main() {
       expect(restored.watchdogRequireInternet, isFalse);
       expect(restored.watchdogCooldownSeconds, 120);
       expect(restored.watchdogCandidates, 5);
+      expect(restored.watchdogHotSwap, isFalse);
+      expect(restored.watchdogHotSwapIntervalSeconds, 900);
 
       SharedPreferences.setMockInitialValues({
         'watchdogIntervalSeconds': 1,
@@ -86,6 +92,7 @@ void main() {
         'watchdogFailures': 0,
         'watchdogCooldownSeconds': -5,
         'watchdogCandidates': 5000,
+        'watchdogHotSwapIntervalSeconds': 5,
       });
       final clamped = SettingsStore();
       await clamped.load();
@@ -96,6 +103,7 @@ void main() {
       expect(clamped.watchdogFailures, 1);
       expect(clamped.watchdogCooldownSeconds, 0);
       expect(clamped.watchdogCandidates, 1000);
+      expect(clamped.watchdogHotSwapIntervalSeconds, 60);
 
       settings.dispose();
       restored.dispose();
@@ -142,7 +150,9 @@ void main() {
         ..watchdogFailures = 2
         ..watchdogCheckInternet = true
         ..watchdogRequireInternet = true
-        ..watchdogAutoSwitch = true;
+        ..watchdogAutoSwitch = true
+        // Probing at switch time, as before the pre-check existed.
+        ..watchdogHotSwap = false;
       final list = [_server('a'), _server('b')];
       var activeId = 'a';
       var switched = false;
@@ -213,7 +223,9 @@ void main() {
       ..watchdogEnabled = true
       ..watchdogFailures = 2
       ..watchdogCooldownSeconds = 60
-      ..watchdogAutoSwitch = true;
+      ..watchdogAutoSwitch = true
+      // Probing at switch time, as before the pre-check existed.
+      ..watchdogHotSwap = false;
     final list = [
       _server('current', ms: 100),
       _server('slow-untried', ms: 250),
@@ -294,7 +306,8 @@ void main() {
       final settings = SettingsStore()
         ..watchdogEnabled = true
         ..watchdogFailures = 1
-        ..watchdogCandidates = 1;
+        ..watchdogCandidates = 1
+        ..watchdogHotSwap = false;
       final list = [
         _server('orig'),
         _server('c1', ms: 30),
@@ -336,6 +349,302 @@ void main() {
       expect(wd.snapshot.state, WatchdogState.exhausted);
     },
   );
+
+  group('pre-check', () {
+    /// Lets a pass started in the background by a health check finish.
+    Future<void> settle() async {
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    test('a verified server is switched to without a new probe', () async {
+      var now = DateTime(2026, 12, 13, 12, 0, 0);
+      final settings = SettingsStore()
+        ..watchdogEnabled = true
+        ..watchdogFailures = 1;
+      final list = [
+        _server('a', ms: 100),
+        _server('b', ms: 40),
+        _server('c', ms: 10),
+        _server('d'),
+      ];
+      var activeId = 'a';
+      final healthy = <String>{'a'};
+      final probed = <String>[];
+      final logs = <String>[];
+
+      final wd = ConnectionWatchdog(
+        settings: settings,
+        clock: () => now,
+        isConnected: () => true,
+        currentServer: () => list.firstWhere((s) => s.id == activeId),
+        servers: () => list,
+        activateServer: (id) async {
+          activeId = id;
+          return true;
+        },
+        onLog: (_, message) => logs.add(message),
+        checkProxy: () async => healthy.contains(activeId)
+            ? const WatchdogProbeResult.ok(50)
+            : const WatchdogProbeResult.fail('proxy down'),
+        checkInternet: () async => const WatchdogProbeResult.ok(12),
+        probeCandidate: (server, _, _) async {
+          probed.add(server.id);
+          if (server.id == 'c') throw const SocketException('refused');
+          return server.pingMs ?? 70;
+        },
+        settleDuration: const Duration(milliseconds: 20),
+        settlePollInterval: const Duration(milliseconds: 10),
+      );
+      addTearDown(wd.dispose);
+
+      // While the tunnel is healthy the other servers are tested: b and d
+      // answer, c does not. The fastest of them is the first standby.
+      await wd.runScan();
+      expect(probed, unorderedEquals(['b', 'c', 'd']));
+      expect(wd.snapshot.scanning, isFalse);
+      expect(wd.snapshot.ready, 2);
+      expect(wd.candidates().map((s) => s.id), ['b', 'd', 'c']);
+
+      await wd.runCycle();
+      expect(wd.snapshot.state, WatchdogState.ok);
+
+      // a dies: b takes over at once, with no probe at switch time.
+      healthy
+        ..remove('a')
+        ..add('b');
+      probed.clear();
+      await wd.runCycle();
+      expect(probed, isEmpty);
+      expect(activeId, 'b');
+      expect(wd.snapshot.state, WatchdogState.ok);
+      expect(wd.snapshot.switches, 1);
+      expect(wd.snapshot.ready, 1);
+      expect(
+        logs.singleWhere((m) => m.contains('— switching')),
+        'b verified 0s ago (40 ms) — switching',
+      );
+
+      // Two intervals later the results are too old to trust: d is probed
+      // again before it takes over.
+      now = now.add(const Duration(seconds: 601));
+      healthy
+        ..remove('b')
+        ..add('d');
+      probed.clear();
+      await wd.runCycle();
+      expect(probed, ['d']);
+      expect(activeId, 'd');
+      expect(wd.snapshot.switches, 2);
+    });
+
+    test(
+      'a verified server that does not come up is skipped for the next',
+      () async {
+        final settings = SettingsStore()
+          ..watchdogEnabled = true
+          ..watchdogFailures = 1;
+        final list = [
+          _server('a'),
+          _server('b', ms: 100),
+          _server('c', ms: 30),
+          _server('d'),
+        ];
+        var activeId = 'a';
+        // Only b works once it is up: c starts, but its tunnel does not answer.
+        final healthy = <String>{'b'};
+        final activated = <String>[];
+        final probed = <String>[];
+
+        final wd = ConnectionWatchdog(
+          settings: settings,
+          isConnected: () => true,
+          currentServer: () => list.firstWhere((s) => s.id == activeId),
+          servers: () => list,
+          activateServer: (id) async {
+            activated.add(id);
+            activeId = id;
+            return true;
+          },
+          onLog: (_, _) {},
+          checkProxy: () async => healthy.contains(activeId)
+              ? const WatchdogProbeResult.ok(50)
+              : const WatchdogProbeResult.fail('proxy down'),
+          checkInternet: () async => const WatchdogProbeResult.ok(12),
+          probeCandidate: (server, _, _) async {
+            probed.add(server.id);
+            return server.pingMs ?? 60;
+          },
+          settleDuration: const Duration(milliseconds: 20),
+          settlePollInterval: const Duration(milliseconds: 10),
+        );
+        addTearDown(wd.dispose);
+
+        await wd.runScan();
+        probed.clear();
+        await wd.runCycle();
+
+        // c was the fastest, so it goes first; when its tunnel does not
+        // answer, the next verified ones follow, still without a probe.
+        expect(activated, ['c', 'd', 'b']);
+        expect(probed, isEmpty);
+        expect(wd.snapshot.switches, 1);
+        expect(
+          wd.candidates().map((s) => s.id),
+          unorderedEquals(['a', 'c', 'd']),
+        );
+      },
+    );
+
+    test(
+      'no pre-check without a direct link, or once it is switched off',
+      () async {
+        final settings = SettingsStore()
+          ..watchdogEnabled = true
+          ..watchdogFailures = 1;
+        final list = [_server('a'), _server('b', ms: 40), _server('c')];
+        var activeId = 'a';
+        var online = false;
+        var healthy = true;
+        final probed = <String>[];
+        final activated = <String>[];
+        final logs = <String>[];
+
+        final wd = ConnectionWatchdog(
+          settings: settings,
+          isConnected: () => true,
+          currentServer: () => list.firstWhere((s) => s.id == activeId),
+          servers: () => list,
+          activateServer: (id) async {
+            activated.add(id);
+            activeId = id;
+            return true;
+          },
+          onLog: (_, message) => logs.add(message),
+          checkProxy: () async => healthy || activeId == 'b'
+              ? const WatchdogProbeResult.ok(50)
+              : const WatchdogProbeResult.fail('proxy down'),
+          checkInternet: () async => online
+              ? const WatchdogProbeResult.ok(12)
+              : const WatchdogProbeResult.fail('offline'),
+          probeCandidate: (server, _, _) async {
+            probed.add(server.id);
+            return 44;
+          },
+          settleDuration: const Duration(milliseconds: 20),
+          settlePollInterval: const Duration(milliseconds: 10),
+        );
+        addTearDown(wd.dispose);
+
+        // Offline, every probe would fail and write the standby list off.
+        await wd.runScan();
+        expect(probed, isEmpty);
+        expect(wd.snapshot.ready, 0);
+        expect(logs, contains('no direct link, pre-check skipped'));
+
+        online = true;
+        settings.watchdogHotSwap = false;
+        await wd.runScan();
+        expect(probed, isEmpty);
+
+        settings.watchdogHotSwap = true;
+        await wd.runScan();
+        expect(probed, unorderedEquals(['b', 'c']));
+        expect(wd.snapshot.ready, 2);
+
+        // Switched off again, every candidate is probed at switch time, and
+        // only b passes the check once it is up.
+        settings.watchdogHotSwap = false;
+        healthy = false;
+        probed.clear();
+        await wd.runCycle();
+        expect(probed, unorderedEquals(['b', 'c']));
+        expect(activated.last, 'b');
+        expect(activeId, 'b');
+      },
+    );
+
+    test('a pass in flight is dropped when the connection changes', () async {
+      final settings = SettingsStore()..watchdogEnabled = true;
+      final list = [_server('a'), _server('b'), _server('c')];
+      final gate = Completer<int>();
+
+      final wd = ConnectionWatchdog(
+        settings: settings,
+        isConnected: () => true,
+        currentServer: () => list.first,
+        servers: () => list,
+        activateServer: (_) async => true,
+        onLog: (_, _) {},
+        checkInternet: () async => const WatchdogProbeResult.ok(12),
+        probeCandidate: (_, _, _) => gate.future,
+      );
+      addTearDown(wd.dispose);
+
+      final pass = wd.runScan();
+      await settle();
+      expect(wd.snapshot.scanning, isTrue);
+
+      wd.kicked();
+      gate.complete(42);
+      await pass;
+      expect(wd.snapshot.scanning, isFalse);
+      expect(wd.snapshot.ready, 0);
+    });
+
+    test('a pass runs by itself after a healthy check once due', () async {
+      var now = DateTime(2026, 12, 13, 12, 0, 0);
+      final settings = SettingsStore()..watchdogEnabled = true;
+      final list = [_server('a'), _server('b'), _server('c'), _server('d')];
+      var healthy = true;
+      final probed = <String>[];
+
+      final wd = ConnectionWatchdog(
+        settings: settings,
+        clock: () => now,
+        isConnected: () => true,
+        currentServer: () => list.first,
+        servers: () => list,
+        activateServer: (_) async => true,
+        onLog: (_, _) {},
+        checkProxy: () async => healthy
+            ? const WatchdogProbeResult.ok(50)
+            : const WatchdogProbeResult.fail('proxy down'),
+        checkInternet: () async => const WatchdogProbeResult.ok(12),
+        probeCandidate: (server, _, _) async {
+          probed.add(server.id);
+          return 50;
+        },
+      );
+      addTearDown(wd.dispose);
+
+      // The first healthy check is followed by a pass.
+      await wd.runCycle();
+      await settle();
+      expect(probed, unorderedEquals(['b', 'c', 'd']));
+      expect(wd.snapshot.ready, 3);
+      expect(wd.snapshot.scanning, isFalse);
+
+      // Not due again until the interval has passed...
+      probed.clear();
+      await wd.runCycle();
+      await settle();
+      expect(probed, isEmpty);
+
+      // ...and not while the tunnel is down, even when it is.
+      healthy = false;
+      now = now.add(const Duration(seconds: 300));
+      await wd.runCycle();
+      await settle();
+      expect(probed, isEmpty);
+
+      healthy = true;
+      await wd.runCycle();
+      await settle();
+      expect(probed, unorderedEquals(['b', 'c', 'd']));
+    });
+  });
 
   test(
     'pause holds off checks and kicked resets failure streak / aborts switch',
@@ -574,6 +883,9 @@ void main() {
         );
         await app.connect();
         await app.watchdog.runCycle();
+        // A healthy check starts a pre-check pass in the background (there
+        // is no core to probe with here); let it finish before rendering.
+        await Future<void>.delayed(const Duration(milliseconds: 200));
       });
 
       try {
@@ -599,6 +911,9 @@ void main() {
         expect(find.text('Proxy'), findsOneWidget);
         expect(find.textContaining(RegExp(r'^\d+ ms$')), findsNWidgets(2));
         expect(find.text('Next check'), findsOneWidget);
+        // The standby row is there, empty until a pre-check has run.
+        expect(find.text('Standby'), findsOneWidget);
+        expect(find.text('none'), findsOneWidget);
       } finally {
         await tester.pumpWidget(const SizedBox());
         await tester.runAsync(() async {

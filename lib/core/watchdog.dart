@@ -50,6 +50,8 @@ class WatchdogSnapshot {
     this.nextCheckAt,
     this.busy = false,
     this.paused = false,
+    this.scanning = false,
+    this.ready = 0,
     this.message = '',
   });
 
@@ -68,6 +70,12 @@ class WatchdogSnapshot {
   final DateTime? nextCheckAt;
   final bool busy;
   final bool paused;
+
+  /// A background check of the other servers is running.
+  final bool scanning;
+
+  /// Other servers verified recently enough to be switched to unchecked.
+  final int ready;
   final String message;
 
   static const _sentinel = Object();
@@ -88,6 +96,8 @@ class WatchdogSnapshot {
     Object? nextCheckAt = _sentinel,
     bool? busy,
     bool? paused,
+    bool? scanning,
+    int? ready,
     String? message,
   }) => WatchdogSnapshot(
     state: state ?? this.state,
@@ -115,6 +125,8 @@ class WatchdogSnapshot {
         : nextCheckAt as DateTime?,
     busy: busy ?? this.busy,
     paused: paused ?? this.paused,
+    scanning: scanning ?? this.scanning,
+    ready: ready ?? this.ready,
     message: message ?? this.message,
   );
 
@@ -147,6 +159,7 @@ class WatchdogSnapshot {
     } else if (internetOk == true && internetMs != null) {
       parts.add('direct $internetMs ms');
     }
+    if (ready > 0) parts.add('$ready ready');
     if (switches > 0) {
       parts.add('$switches switch${switches == 1 ? '' : 'es'}');
     }
@@ -174,6 +187,11 @@ String _shortError(Object error) {
 
 /// Periodic tunnel health monitor and automatic failover switcher,
 /// modelled after Tuiray's Watchdog.
+///
+/// With the pre-check ("hot swap") on, it also tests the other servers in
+/// the background while the tunnel is healthy, so that when the current
+/// config dies it switches straight to one known to work instead of
+/// probing each candidate first.
 class ConnectionWatchdog extends ChangeNotifier {
   ConnectionWatchdog({
     required this.settings,
@@ -227,6 +245,15 @@ class ConnectionWatchdog extends ChangeNotifier {
   Duration? _pendingDelay;
   LatencyTester? _probeTester;
 
+  /// Last successful pre-check of a server, by id.
+  final _verified = <String, ({DateTime at, int ms})>{};
+  DateTime? _lastScanAt;
+  bool _scanning = false;
+
+  /// Invalidated whenever the current server changes or a switch begins,
+  /// so that a pre-check in flight stops recording results.
+  int _scanGeneration = 0;
+
   final _good = <String, DateTime>{};
   final _bad = <String, DateTime>{};
 
@@ -250,6 +277,7 @@ class ConnectionWatchdog extends ChangeNotifier {
   Future<void> stop() async {
     _stopped = true;
     _generation++;
+    _scanGeneration++;
     _timer?.cancel();
     _timer = null;
     _pendingDelay = null;
@@ -263,6 +291,7 @@ class ConnectionWatchdog extends ChangeNotifier {
     if (_stopped) return;
     if (!enabled) {
       _generation++;
+      _scanGeneration++;
       _timer?.cancel();
       _timer = null;
       _pendingDelay = null;
@@ -317,6 +346,7 @@ class ConnectionWatchdog extends ChangeNotifier {
   void kicked({Duration delay = const Duration(seconds: 3)}) {
     if (_stopped) return;
     _generation++;
+    _scanGeneration++;
     final tester = _probeTester;
     _probeTester = null;
     if (tester != null) unawaited(tester.close());
@@ -329,6 +359,7 @@ class ConnectionWatchdog extends ChangeNotifier {
   void pause() {
     if (_stopped) return;
     _pausedCount++;
+    _scanGeneration++;
     _timer?.cancel();
     _timer = null;
     if (_probeTester != null) {
@@ -410,8 +441,121 @@ class ConnectionWatchdog extends ChangeNotifier {
         } else {
           _pendingDelay = null;
         }
+        _maybeScan();
       }
     }
+  }
+
+  Duration get _hotInterval => Duration(
+    seconds: settings.watchdogHotSwapIntervalSeconds.clamp(60, 86400),
+  );
+
+  bool _scanAborted(int gen) =>
+      _stopped ||
+      !enabled ||
+      paused ||
+      !settings.watchdogHotSwap ||
+      gen != _scanGeneration;
+
+  /// Starts a pre-check pass when one is due: after a healthy check, and
+  /// not more often than the pre-check interval.
+  void _maybeScan() {
+    if (_busy || _scanning || !settings.watchdogHotSwap || !isConnected()) {
+      return;
+    }
+    if (_snapshot.state != WatchdogState.ok) return;
+    final last = _lastScanAt;
+    if (last != null && _now().difference(last) < _hotInterval) return;
+    unawaited(runScan());
+  }
+
+  /// Tests the other servers, each in its own throwaway core, and remembers
+  /// which ones answered. A later switch goes to one of them directly.
+  @visibleForTesting
+  Future<void> runScan() async {
+    if (_scanAborted(_scanGeneration) || _scanning) return;
+    if (!isConnected()) return;
+    final list = candidates();
+    final limit = settings.watchdogCandidates.clamp(0, 1000);
+    if (limit > 0 && list.length > limit) {
+      list.removeRange(limit, list.length);
+    }
+
+    _scanning = true;
+    _lastScanAt = _now();
+    final gen = _scanGeneration;
+    final watch = Stopwatch()..start();
+    _emit(_snapshot.copyWith(scanning: true));
+    var answered = 0;
+    try {
+      // Without a direct link nothing can be learnt: every probe would fail
+      // and the whole standby list would be written off.
+      if (settings.watchdogCheckInternet) {
+        final direct = await checkInternet();
+        if (_scanAborted(gen)) return;
+        if (!direct.ok) {
+          onLog(LogLevel.info, 'no direct link, pre-check skipped');
+          return;
+        }
+      }
+      final tester = _newTester();
+      if (tester == null && _probeCandidateOverride == null) return;
+      if (tester != null) _probeTester = tester;
+      try {
+        await runPool<void>([
+          for (final candidate in list)
+            () async {
+              if (_scanAborted(gen)) return;
+              try {
+                final ms = await _probeWith(candidate, tester);
+                if (_scanAborted(gen)) return;
+                _verified[candidate.id] = (at: _now(), ms: ms);
+                _good[candidate.id] = _now();
+                _bad.remove(candidate.id);
+                answered++;
+              } catch (_) {
+                if (_scanAborted(gen)) return;
+                _bad[candidate.id] = _now();
+                _good.remove(candidate.id);
+                _verified.remove(candidate.id);
+              }
+            },
+        ], concurrency: settings.pingConcurrency.clamp(1, 32));
+      } finally {
+        if (identical(_probeTester, tester)) _probeTester = null;
+        await tester?.close();
+      }
+    } finally {
+      _scanning = false;
+      if (!_stopped) {
+        _emit(_snapshot.copyWith(scanning: false, ready: _hotCount()));
+      }
+    }
+    if (_scanAborted(gen)) return;
+    onLog(
+      LogLevel.info,
+      'pre-checked ${list.length} other server${list.length == 1 ? '' : 's'}: '
+      '$answered answered in ${watch.elapsed.inSeconds}s',
+    );
+  }
+
+  /// A pre-check counts as long as it is younger than two pre-check
+  /// intervals; older ones are probed again at switch time.
+  bool _isHot(String id) {
+    if (!settings.watchdogHotSwap) return false;
+    final verified = _verified[id];
+    return verified != null &&
+        _now().difference(verified.at) <= _hotInterval * 2;
+  }
+
+  int _hotCount() => candidates().where((s) => _isHot(s.id)).length;
+
+  /// Stops a pre-check in flight without disturbing the health cycle.
+  Future<void> _stopScan() async {
+    _scanGeneration++;
+    final tester = _probeTester;
+    _probeTester = null;
+    if (tester != null) await tester.close();
   }
 
   Future<WatchdogProbeResult> checkProxy() async {
@@ -553,7 +697,8 @@ class ConnectionWatchdog extends ChangeNotifier {
   }
 
   /// Candidate servers ordered best-bet first:
-  /// 1. Proven working by watchdog (most recently good first)
+  /// 1. Proven working by watchdog: those verified by a recent pre-check
+  ///    (fastest first), then the rest by how recently they answered
   /// 2. Untried by watchdog (preferring fastest known latency, then untested, then failed-ping)
   /// 3. Previously failed by watchdog (failed longest ago first)
   List<Server> candidates() {
@@ -572,6 +717,9 @@ class ConnectionWatchdog extends ChangeNotifier {
     final tierB = _tier(b);
     if (tierA != tierB) return tierA.compareTo(tierB);
     if (tierA == 0) {
+      final hotA = _isHot(a.id), hotB = _isHot(b.id);
+      if (hotA != hotB) return hotA ? -1 : 1;
+      if (hotA) return _verified[a.id]!.ms.compareTo(_verified[b.id]!.ms);
       // Answered most recently first.
       return _good[b.id]!.compareTo(_good[a.id]!);
     }
@@ -595,27 +743,47 @@ class ConnectionWatchdog extends ChangeNotifier {
     return 1;
   }
 
-  Future<int> _probeOne(Server candidate) async {
-    final timeout = _timeout;
-    final url = settings.watchdogProxyUrl;
-    if (_probeCandidateOverride != null) {
-      return _probeCandidateOverride(candidate, timeout, url);
-    }
+  /// A throwaway core for probes, or null when there is none to run.
+  LatencyTester? _newTester() {
     final probePaths = paths;
     if (probePaths == null || !File(probePaths.xrayBinary).existsSync()) {
+      return null;
+    }
+    return LatencyTester(
+      timeout: _timeout,
+      attempts: 1,
+      url: settings.watchdogProxyUrl,
+    );
+  }
+
+  /// Times one request through [candidate] in its own core.
+  Future<int> _probeWith(Server candidate, LatencyTester? tester) {
+    final override = _probeCandidateOverride;
+    if (override != null) {
+      return override(candidate, _timeout, settings.watchdogProxyUrl);
+    }
+    return tester!.probe(candidate, paths!);
+  }
+
+  Future<int> _probeOne(Server candidate) async {
+    final tester = _newTester();
+    if (tester == null && _probeCandidateOverride == null) {
       throw StateError('Xray-core is not installed');
     }
-    final tester = LatencyTester(timeout: timeout, attempts: 1, url: url);
-    _probeTester = tester;
+    if (tester != null) _probeTester = tester;
     try {
-      return await tester.probe(candidate, probePaths);
+      return await _probeWith(candidate, tester);
     } finally {
-      await tester.close();
       if (identical(_probeTester, tester)) _probeTester = null;
+      await tester?.close();
     }
   }
 
   Future<void> _switch(int gen) async {
+    // A pre-check in flight runs cores of its own; stop it before switching.
+    await _stopScan();
+    _scanning = false;
+    if (_aborted(gen)) return;
     final original = currentServer();
     var list = candidates();
     if (list.isEmpty) {
@@ -637,6 +805,7 @@ class ConnectionWatchdog extends ChangeNotifier {
     if (original != null) {
       _bad[original.id] = _now();
       _good.remove(original.id);
+      _verified.remove(original.id);
     }
 
     _emit(
@@ -654,24 +823,36 @@ class ConnectionWatchdog extends ChangeNotifier {
     try {
       for (final candidate in list) {
         if (_aborted(gen)) return;
-        int ms;
-        try {
-          ms = await _probeOne(candidate);
-        } catch (error) {
+        // Verified by a recent pre-check: no need to probe it again, the
+        // tunnel itself is checked once it is up.
+        final verified = _isHot(candidate.id) ? _verified[candidate.id] : null;
+        if (verified == null) {
+          int ms;
+          try {
+            ms = await _probeOne(candidate);
+          } catch (error) {
+            if (_aborted(gen)) return;
+            _bad[candidate.id] = _now();
+            _good.remove(candidate.id);
+            onLog(
+              LogLevel.warning,
+              '${candidate.shortName} failed (${_shortError(error)})',
+            );
+            continue;
+          }
           if (_aborted(gen)) return;
-          _bad[candidate.id] = _now();
-          _good.remove(candidate.id);
           onLog(
-            LogLevel.warning,
-            '${candidate.shortName} failed (${_shortError(error)})',
+            LogLevel.info,
+            '${candidate.shortName} answered in $ms ms — switching',
           );
-          continue;
+        } else {
+          final ago = _now().difference(verified.at).inSeconds;
+          onLog(
+            LogLevel.info,
+            '${candidate.shortName} verified ${ago}s ago '
+            '(${verified.ms} ms) — switching',
+          );
         }
-        if (_aborted(gen)) return;
-        onLog(
-          LogLevel.info,
-          '${candidate.shortName} answered in $ms ms — switching',
-        );
         if (await _activate(candidate, gen)) {
           switched = true;
           _good[candidate.id] = _now();
@@ -682,6 +863,7 @@ class ConnectionWatchdog extends ChangeNotifier {
               failures: 0,
               lastSwitch: _now(),
               switches: _snapshot.switches + 1,
+              ready: _hotCount(),
               message: 'Switched to ${candidate.shortName}',
             ),
           );
@@ -691,6 +873,7 @@ class ConnectionWatchdog extends ChangeNotifier {
         if (_aborted(gen)) return;
         _bad[candidate.id] = _now();
         _good.remove(candidate.id);
+        _verified.remove(candidate.id);
       }
     } finally {
       final tester = _probeTester;

@@ -76,6 +76,11 @@ class SettingsStore extends ChangeNotifier {
   int watchdogCooldownSeconds = 60;
   int watchdogCandidates = 0;
 
+  /// While connected, test the other servers in the background so that a
+  /// dead config is swapped for one known to work without probing first.
+  bool watchdogHotSwap = true;
+  int watchdogHotSwapIntervalSeconds = 300;
+
   void _validateSettings() {
     pingConcurrency = pingConcurrency.clamp(1, 32);
     pingTimeoutSeconds = pingTimeoutSeconds.clamp(1, 60);
@@ -92,6 +97,10 @@ class SettingsStore extends ChangeNotifier {
     watchdogFailures = watchdogFailures.clamp(1, 20);
     watchdogCooldownSeconds = watchdogCooldownSeconds.clamp(0, 3600);
     watchdogCandidates = watchdogCandidates.clamp(0, 1000);
+    watchdogHotSwapIntervalSeconds = watchdogHotSwapIntervalSeconds.clamp(
+      60,
+      86400,
+    );
     deviceId = isValidDeviceId(deviceId) ? deviceId.trim().toLowerCase() : '';
   }
 
@@ -159,6 +168,10 @@ class SettingsStore extends ChangeNotifier {
     watchdogCooldownSeconds =
         p.getInt('watchdogCooldownSeconds') ?? watchdogCooldownSeconds;
     watchdogCandidates = p.getInt('watchdogCandidates') ?? watchdogCandidates;
+    watchdogHotSwap = p.getBool('watchdogHotSwap') ?? watchdogHotSwap;
+    watchdogHotSwapIntervalSeconds =
+        p.getInt('watchdogHotSwapIntervalSeconds') ??
+        watchdogHotSwapIntervalSeconds;
     _validateSettings();
     socksPort = p.getInt('socksPort') ?? socksPort;
     httpPort = p.getInt('httpPort') ?? httpPort;
@@ -202,6 +215,8 @@ class SettingsStore extends ChangeNotifier {
       ..setBool('watchdogRequireInternet', watchdogRequireInternet)
       ..setInt('watchdogCooldownSeconds', watchdogCooldownSeconds)
       ..setInt('watchdogCandidates', watchdogCandidates)
+      ..setBool('watchdogHotSwap', watchdogHotSwap)
+      ..setInt('watchdogHotSwapIntervalSeconds', watchdogHotSwapIntervalSeconds)
       ..setInt('socksPort', socksPort)
       ..setInt('httpPort', httpPort)
       ..setBool('allowLan', allowLan)

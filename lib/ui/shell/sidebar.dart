@@ -271,6 +271,18 @@ class _WatchdogCard extends StatelessWidget {
               AppColors2.warning,
             ),
           probe('Proxy', snap.proxyOk, snap.proxyMs, AppColors2.error),
+          if (app.settings.watchdogHotSwap)
+            _row(
+              'Standby',
+              snap.scanning
+                  ? 'checking…'
+                  : snap.ready > 0
+                  ? '${snap.ready} ready'
+                  : 'none',
+              !snap.scanning && snap.ready > 0
+                  ? AppColors.onSurfaceVariant
+                  : AppColors.sectionLabel,
+            ),
           _row(
             'Next check',
             snap.nextCheckLabel(DateTime.now(), enabled: true),
