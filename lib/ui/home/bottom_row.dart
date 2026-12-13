@@ -403,32 +403,28 @@ class _ServerPickerState extends State<ServerPicker> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Row(
                 children: [
-                  CountryAvatar(code: s.countryCode),
+                  CountryAvatar(code: s.countryCode, size: 52),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
                           s.shortName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontSize: 15,
+                            fontSize: 16,
                             fontWeight: FontWeight.w500,
                           ),
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${s.isBalancer ? 'Balancer · ${s.proxyOutbounds.length} servers' : '${s.protocol} · ${s.security}'} · ${app.sourceName(s)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: AppColors.onSurfaceVariant,
-                          ),
-                        ),
+                        const SizedBox(height: 6),
+                        _MetaLine(s.stack),
+                        const SizedBox(height: 4),
+                        _ServerPlace(server: s),
+                        const SizedBox(height: 4),
+                        _ServerSource(server: s, name: app.sourceName(s)),
                       ],
                     ),
                   ),
@@ -454,6 +450,75 @@ class _ServerPickerState extends State<ServerPicker> {
 
   double _anchorWidth() =>
       (context.findRenderObject() as RenderBox?)?.size.width ?? 360;
+}
+
+/// One dim 12 px line under the name of the picker, clipped with an ellipsis.
+class _MetaLine extends StatelessWidget {
+  const _MetaLine(this.text, {this.icon});
+  final String text;
+  final AppIcons? icon;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      if (icon != null) ...[
+        AppIcon(icon!, size: 12, color: AppColors.sectionLabel),
+        const SizedBox(width: 6),
+      ],
+      Expanded(
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 12,
+            color: AppColors.onSurfaceVariant,
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+/// The third line of the picker: the endpoint of the selected config and
+/// where it is.
+class _ServerPlace extends StatelessWidget {
+  const _ServerPlace({required this.server});
+  final Server server;
+
+  @override
+  Widget build(BuildContext context) {
+    final place = server.exitGeo?.city ?? server.country?.name;
+    final endpoint = server.address == '—' ? null : server.endpoint;
+    if (endpoint == null && place == null) return const SizedBox.shrink();
+    return Text.rich(
+      TextSpan(
+        children: [
+          if (endpoint != null)
+            TextSpan(text: endpoint, style: kMono.copyWith(fontSize: 11)),
+          if (endpoint != null && place != null) const TextSpan(text: ' · '),
+          if (place != null) TextSpan(text: place),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+    );
+  }
+}
+
+/// The last line of the picker: the subscription the config came from, or
+/// that it was added by hand.
+class _ServerSource extends StatelessWidget {
+  const _ServerSource({required this.server, required this.name});
+  final Server server;
+  final String name;
+
+  @override
+  Widget build(BuildContext context) => _MetaLine(
+    name,
+    icon: server.subscriptionId == null ? AppIcons.edit : AppIcons.link,
+  );
 }
 
 class ConnectButton extends StatelessWidget {

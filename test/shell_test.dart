@@ -11,6 +11,7 @@ import 'package:rentgen/state/settings.dart';
 import 'package:rentgen/state/storage.dart';
 import 'package:rentgen/theme/tokens.dart';
 import 'package:rentgen/ui/shell/app_shell.dart';
+import 'package:rentgen/ui/shell/sidebar.dart';
 
 import 'support/fake_core.dart';
 
@@ -81,14 +82,22 @@ void main() {
       expect(card, findsOneWidget);
       expect(says('Not connected'), findsOneWidget);
       expect(says('Amsterdam'), findsOneWidget);
-      // The subscription card that used to sit here on Home is gone.
-      expect(find.text('My sub'), findsNothing);
+      // The subscription card that used to sit here is gone. (The name of
+      // the subscription may still show on Home, as the picker's source line.)
+      Finder inSidebar(Finder finder) =>
+          find.descendant(of: find.byType(Sidebar), matching: finder);
+      expect(inSidebar(find.text('My sub')), findsNothing);
       // Nor does Home keep a card of its own: both blocks are the sidebar's.
       expect(find.textContaining('Click Connect'), findsNothing);
 
       for (final section in ['Home', 'Servers', 'Logs', 'Settings']) {
         await tester.tap(find.text(section).first);
         await tester.pumpAndSettle();
+        expect(
+          inSidebar(find.text('My sub')),
+          findsNothing,
+          reason: 'on $section',
+        );
         expect(card, findsOneWidget, reason: 'on $section');
         expect(says('Not connected'), findsOneWidget, reason: 'on $section');
         expect(says('Amsterdam'), findsOneWidget, reason: 'on $section');
