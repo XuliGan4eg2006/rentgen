@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/latency.dart';
 import '../models/log_entry.dart';
+import '../models/server_sort.dart';
 
 enum ConnectionMode {
   systemProxy('System proxy'),
@@ -43,6 +46,100 @@ enum CoreLogLevel {
   final LogLevel? level;
 }
 
+enum RuleAction {
+  proxy('Proxy'),
+  direct('Direct'),
+  block('Block');
+
+  const RuleAction(this.label);
+  final String label;
+}
+
+enum RuleMatchType {
+  domain('Domain'),
+  ip('IP / CIDR');
+
+  const RuleMatchType(this.label);
+  final String label;
+}
+
+/// User-defined routing rule applied ahead of default / catch-all rules.
+class CustomRule {
+  const CustomRule({
+    required this.id,
+    required this.action,
+    required this.matchType,
+    required this.pattern,
+    this.enabled = true,
+  });
+
+  final String id;
+  final RuleAction action;
+  final RuleMatchType matchType;
+
+  /// Domain (`example.com`, `domain:example.com`, `full:...`, `keyword:...`,
+  /// `regexp:...`, `geosite:...`) or IP/CIDR (`1.2.3.4`, `10.0.0.0/8`, `geoip:ru`).
+  final String pattern;
+  final bool enabled;
+
+  CustomRule copyWith({
+    RuleAction? action,
+    RuleMatchType? matchType,
+    String? pattern,
+    bool? enabled,
+  }) => CustomRule(
+    id: id,
+    action: action ?? this.action,
+    matchType: matchType ?? this.matchType,
+    pattern: pattern ?? this.pattern,
+    enabled: enabled ?? this.enabled,
+  );
+
+  /// Formats [pattern] for Xray's `domain` or `ip` rule list.
+  String get xrayPattern {
+    final p = pattern.trim();
+    if (matchType == RuleMatchType.ip) return p;
+    if (p.startsWith('domain:') ||
+        p.startsWith('full:') ||
+        p.startsWith('keyword:') ||
+        p.startsWith('regexp:') ||
+        p.startsWith('geosite:')) {
+      return p;
+    }
+    return 'domain:$p';
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'action': action.name,
+    'matchType': matchType.name,
+    'pattern': pattern,
+    'enabled': enabled,
+  };
+
+  static CustomRule? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id']?.toString() ?? '';
+    final pattern = raw['pattern']?.toString().trim() ?? '';
+    if (id.isEmpty || pattern.isEmpty) return null;
+    final action = RuleAction.values.firstWhere(
+      (a) => a.name == raw['action'],
+      orElse: () => RuleAction.direct,
+    );
+    final matchType = RuleMatchType.values.firstWhere(
+      (m) => m.name == raw['matchType'],
+      orElse: () => RuleMatchType.domain,
+    );
+    return CustomRule(
+      id: id,
+      action: action,
+      matchType: matchType,
+      pattern: pattern,
+      enabled: raw['enabled'] != false,
+    );
+  }
+}
+
 /// User preferences, persisted with shared_preferences.
 class SettingsStore extends ChangeNotifier {
   SharedPreferences? _prefs;
@@ -54,7 +151,10 @@ class SettingsStore extends ChangeNotifier {
   RoutingPreset routingPreset = RoutingPreset.bypassLanAndCountry;
   DomainStrategy domainStrategy = DomainStrategy.ipIfNonMatch;
   bool blockAds = true;
-  int customRuleCount = 0;
+  bool applyRoutingToJsonProfiles = false;
+  bool sniffingRouteOnly = false;
+  List<CustomRule> customRules = const [];
+  int get customRuleCount => customRules.where((r) => r.enabled).length;
 
   String remoteDns = 'https://1.1.1.1/dns-query';
   String directDns = 'localhost';
@@ -120,6 +220,7 @@ class SettingsStore extends ChangeNotifier {
 
   bool launchAtLogin = false;
   bool showInMenuBar = true;
+  ServerSort defaultServerSort = ServerSort.fastest;
   String language = 'English';
 
   Future<void> load() async {
@@ -145,6 +246,21 @@ class SettingsStore extends ChangeNotifier {
       domainStrategy,
     );
     blockAds = p.getBool('blockAds') ?? blockAds;
+    applyRoutingToJsonProfiles =
+        p.getBool('applyRoutingToJsonProfiles') ?? applyRoutingToJsonProfiles;
+    sniffingRouteOnly = p.getBool('sniffingRouteOnly') ?? sniffingRouteOnly;
+    final rawRules = p.getString('customRules');
+    if (rawRules != null && rawRules.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawRules);
+        if (decoded is List) {
+          customRules = decoded
+              .map(CustomRule.fromJson)
+              .whereType<CustomRule>()
+              .toList();
+        }
+      } catch (_) {}
+    }
     remoteDns = p.getString('remoteDns') ?? remoteDns;
     directDns = p.getString('directDns') ?? directDns;
     fakeDns = p.getBool('fakeDns') ?? fakeDns;
@@ -179,6 +295,11 @@ class SettingsStore extends ChangeNotifier {
     logLevel = pick(CoreLogLevel.values, 'logLevel', logLevel);
     launchAtLogin = p.getBool('launchAtLogin') ?? launchAtLogin;
     showInMenuBar = p.getBool('showInMenuBar') ?? showInMenuBar;
+    defaultServerSort = pick(
+      ServerSort.values,
+      'defaultServerSort',
+      defaultServerSort,
+    );
     deviceId = p.getString('deviceId') ?? deviceId;
     _validateSettings();
     notifyListeners();
@@ -198,6 +319,12 @@ class SettingsStore extends ChangeNotifier {
       ..setString('routingPreset', routingPreset.name)
       ..setString('domainStrategy', domainStrategy.name)
       ..setBool('blockAds', blockAds)
+      ..setBool('applyRoutingToJsonProfiles', applyRoutingToJsonProfiles)
+      ..setBool('sniffingRouteOnly', sniffingRouteOnly)
+      ..setString(
+        'customRules',
+        jsonEncode([for (final r in customRules) r.toJson()]),
+      )
       ..setString('remoteDns', remoteDns)
       ..setString('directDns', directDns)
       ..setBool('fakeDns', fakeDns)
@@ -223,6 +350,7 @@ class SettingsStore extends ChangeNotifier {
       ..setString('logLevel', logLevel.name)
       ..setBool('launchAtLogin', launchAtLogin)
       ..setBool('showInMenuBar', showInMenuBar)
+      ..setString('defaultServerSort', defaultServerSort.name)
       ..setString('deviceId', deviceId);
   }
 }

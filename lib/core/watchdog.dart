@@ -206,6 +206,7 @@ class ConnectionWatchdog extends ChangeNotifier {
     Future<WatchdogProbeResult> Function()? checkInternet,
     WatchdogCandidateProbe? probeCandidate,
     DateTime Function()? clock,
+    this.isCoreProbing,
     this.settleDuration = const Duration(seconds: 6),
     this.settlePollInterval = const Duration(milliseconds: 500),
   }) : _checkProxyOverride = checkProxy,
@@ -221,6 +222,11 @@ class ConnectionWatchdog extends ChangeNotifier {
   final WatchdogLogCallback onLog;
   final void Function(String message)? onNotify;
   final AppPaths? paths;
+
+  /// Optional callback reporting whether Xray's own internal observatory /
+  /// balancer is currently probing or failing over, so Watchdog gives it a
+  /// grace cycle instead of switching away prematurely.
+  final bool Function()? isCoreProbing;
   final Future<WatchdogProbeResult> Function()? _checkProxyOverride;
   final Future<WatchdogProbeResult> Function()? _checkInternetOverride;
   final WatchdogCandidateProbe? _probeCandidateOverride;
@@ -614,6 +620,29 @@ class ConnectionWatchdog extends ChangeNotifier {
       proxy = await checkProxy();
     }
     if (_aborted(gen)) return;
+
+    if (!proxy.ok &&
+        _snapshot.failures == 0 &&
+        (isCoreProbing?.call() ?? false)) {
+      onLog(
+        LogLevel.info,
+        'proxy check failed while Xray balancer is probing — giving it one cycle',
+      );
+      _emit(
+        _snapshot.copyWith(
+          proxyOk: false,
+          proxyMs: null,
+          proxyError: proxy.error,
+          internetOk: internet?.ok,
+          internetMs: internet?.ms,
+          internetError: internet?.error ?? '',
+          checks: _snapshot.checks + 1,
+          lastCheck: _now(),
+          message: 'Waiting for balancer probe…',
+        ),
+      );
+      return;
+    }
 
     final failures = proxy.ok ? 0 : _snapshot.failures + 1;
     _emit(

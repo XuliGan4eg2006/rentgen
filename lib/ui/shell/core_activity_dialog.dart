@@ -57,7 +57,11 @@ class _CoreActivityDialogState extends State<_CoreActivityDialog> {
           borderColor: AppColors.outlineStrong,
           padding: const EdgeInsets.all(20),
           child: ListenableBuilder(
-            listenable: app,
+            listenable: Listenable.merge([
+              app,
+              app.coreActivityNotifier,
+              app.clockTickNotifier,
+            ]),
             builder: (context, _) {
               final activity = app.coreActivity;
               final server = app.selected;
@@ -149,6 +153,7 @@ class _CoreActivityDialogState extends State<_CoreActivityDialog> {
                           app: app,
                         ),
                         _InspectorTab.routesDns => _RoutesDnsTab(
+                          app: app,
                           activity: activity,
                           logLevel: app.settings.logLevel,
                         ),
@@ -391,18 +396,148 @@ class _NodesTab extends StatelessWidget {
   }
 }
 
-class _RoutesDnsTab extends StatelessWidget {
-  const _RoutesDnsTab({required this.activity, required this.logLevel});
+class _RoutesDnsTab extends StatefulWidget {
+  const _RoutesDnsTab({
+    required this.app,
+    required this.activity,
+    required this.logLevel,
+  });
+  final AppController app;
   final CoreActivity activity;
   final CoreLogLevel logLevel;
 
   @override
+  State<_RoutesDnsTab> createState() => _RoutesDnsTabState();
+}
+
+class _RoutesDnsTabState extends State<_RoutesDnsTab> {
+  final _testController = TextEditingController();
+  RouteTestResult? _testResult;
+
+  @override
+  void dispose() {
+    _testController.dispose();
+    super.dispose();
+  }
+
+  void _runTest() {
+    final target = _testController.text.trim();
+    if (target.isEmpty) {
+      setState(() => _testResult = null);
+      return;
+    }
+    setState(() => _testResult = widget.app.testRoute(target));
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final activity = widget.activity;
     final dnsEnabled =
-        logLevel == CoreLogLevel.debug || logLevel == CoreLogLevel.info;
+        widget.logLevel == CoreLogLevel.debug ||
+        widget.logLevel == CoreLogLevel.info;
+    final res = _testResult;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _sectionLabel('TEST ROUTE'),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 30,
+                child: TextField(
+                  controller: _testController,
+                  onSubmitted: (_) => _runTest(),
+                  style: kMono.copyWith(
+                    fontSize: 12,
+                    color: AppColors.onSurface,
+                  ),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    hintText: 'Domain or IP (e.g. youtube.com, 192.168.1.1)',
+                    hintStyle: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.sectionLabel,
+                    ),
+                    filled: true,
+                    fillColor: AppColors2.fieldBg,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(7),
+                      borderSide: const BorderSide(color: AppColors.outline),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(7),
+                      borderSide: const BorderSide(color: AppColors.outline),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(7),
+                      borderSide: const BorderSide(color: AppColors.primary),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            SmallButton(label: 'Test', onTap: _runTest),
+          ],
+        ),
+        if (res != null) ...[
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: AppColors2.fieldBg,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppColors.outline),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        res.resolvedNode != null
+                            ? '${res.target} → ${res.outbound} → ${CoreActivity.compactTag(res.resolvedNode!)}'
+                            : '${res.target} → ${CoreActivity.compactTag(res.outbound)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: kMono.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: res.outbound == 'direct'
+                              ? AppColors.onSurfaceVariant
+                              : res.outbound == 'block'
+                              ? AppColors2.error
+                              : AppColors.primary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _Pill(res.ruleLabel, AppColors.label),
+                  ],
+                ),
+                if (res.note != null) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    res.note!,
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      color: AppColors.sectionLabel,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
         _sectionLabel(
           'RECENT ROUTES (${activity.proxyConns} PROXY · ${activity.directConns} DIRECT${activity.blockConns > 0 ? ' · ${activity.blockConns} BLOCK' : ''})',
         ),

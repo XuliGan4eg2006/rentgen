@@ -723,3 +723,182 @@ CoreDnsEvent? parseDnsLogLine(String msg, DateTime time) {
     return null;
   }
 }
+
+/// Outcome of evaluating a domain or IP against Xray's `routing.rules`.
+class RouteTestResult {
+  const RouteTestResult({
+    required this.target,
+    required this.outbound,
+    this.balancerTag,
+    this.resolvedNode,
+    this.ruleLabel = 'default',
+    this.note,
+  });
+
+  final String target;
+  final String outbound;
+  final String? balancerTag;
+  final String? resolvedNode;
+  final String ruleLabel;
+  final String? note;
+}
+
+int? _parseIpv4(String s) {
+  final parts = s.split('.');
+  if (parts.length != 4) return null;
+  var value = 0;
+  for (final p in parts) {
+    final octet = int.tryParse(p);
+    if (octet == null || octet < 0 || octet > 255) return null;
+    value = (value << 8) | octet;
+  }
+  return value;
+}
+
+bool _matchesIpPattern(String target, String pattern) {
+  final p = pattern.trim();
+  if (p.isEmpty || p.startsWith('geoip:')) return false;
+  if (p == target) return true;
+  final slash = p.indexOf('/');
+  if (slash > 0) {
+    final targetV4 = _parseIpv4(target);
+    final netV4 = _parseIpv4(p.substring(0, slash));
+    final prefix = int.tryParse(p.substring(slash + 1));
+    if (targetV4 != null &&
+        netV4 != null &&
+        prefix != null &&
+        prefix >= 0 &&
+        prefix <= 32) {
+      final mask = prefix == 0 ? 0 : (0xffffffff << (32 - prefix)) & 0xffffffff;
+      return (targetV4 & mask) == (netV4 & mask);
+    }
+  }
+  return false;
+}
+
+bool _matchesDomainPattern(String host, String pattern) {
+  final p = pattern.trim().toLowerCase();
+  if (p.isEmpty || p.startsWith('geosite:')) return false;
+  if (p.startsWith('full:')) return host == p.substring(5);
+  if (p.startsWith('domain:')) {
+    final dom = p.substring(7);
+    return host == dom || host.endsWith('.$dom');
+  }
+  if (p.startsWith('keyword:')) return host.contains(p.substring(8));
+  if (p.startsWith('regexp:')) {
+    try {
+      return RegExp(p.substring(7), caseSensitive: false).hasMatch(host);
+    } catch (_) {
+      return false;
+    }
+  }
+  return host.contains(p);
+}
+
+/// Evaluates how [rawTarget] (domain, URL, or IPv4/IPv6) routes through
+/// [config]'s `routing.rules`, resolving any matched balancer to its active
+/// node from [activity] when available.
+RouteTestResult evaluateRoute(
+  Map<String, dynamic> config,
+  String rawTarget, {
+  CoreActivity? activity,
+}) {
+  var target = rawTarget.trim().toLowerCase();
+  if (target.contains('://')) {
+    target = Uri.tryParse(target)?.host.toLowerCase() ?? target;
+  }
+  target = target.replaceFirst(RegExp(r'/.*$'), '');
+  if (!target.startsWith('[')) {
+    target = target.replaceFirst(RegExp(r':\d+$'), '');
+  }
+
+  final isIp = _parseIpv4(target) != null || target.contains(':');
+  final routing = config['routing'] as Map?;
+  final rules = ((routing?['rules'] as List?) ?? const []).whereType<Map>();
+  final skippedGeo = <String>[];
+
+  RouteTestResult finish(
+    String? outboundTag,
+    String? balancerTag,
+    String ruleLabel,
+  ) {
+    String? resolved;
+    if (balancerTag != null && balancerTag.isNotEmpty && activity != null) {
+      for (final b in activity.balancers) {
+        if (b.tag == balancerTag) {
+          resolved =
+              b.overrideTarget ??
+              (b.chosenTargets.isNotEmpty ? b.chosenTargets.first : null);
+          break;
+        }
+      }
+      resolved ??= activity.activeOutbound;
+    }
+    return RouteTestResult(
+      target: target,
+      outbound: outboundTag ?? balancerTag ?? 'proxy',
+      balancerTag: balancerTag,
+      resolvedNode: resolved,
+      ruleLabel: ruleLabel,
+      note: skippedGeo.isEmpty
+          ? null
+          : 'Note: ${skippedGeo.take(2).join(', ')} require Xray geo database at runtime',
+    );
+  }
+
+  var idx = 0;
+  for (final rule in rules) {
+    idx++;
+    // Skip rules bound strictly to internal inbounds (dns-in, lo-in-*, api).
+    final inbounds = (rule['inboundTag'] as List?)
+        ?.map((e) => e.toString())
+        .toList();
+    if (inbounds != null &&
+        inbounds.isNotEmpty &&
+        !inbounds.contains('socks') &&
+        !inbounds.contains('http') &&
+        !inbounds.contains('tun')) {
+      continue;
+    }
+    final domains = (rule['domain'] as List?)
+        ?.map((e) => e.toString())
+        .toList();
+    final ips = (rule['ip'] as List?)?.map((e) => e.toString()).toList();
+    final outTag = rule['outboundTag']?.toString();
+    final balTag = rule['balancerTag']?.toString();
+    final label = (rule['ruleTag']?.toString().isNotEmpty == true)
+        ? rule['ruleTag'].toString()
+        : 'rule #$idx';
+
+    if (domains != null && domains.isNotEmpty) {
+      for (final d in domains) {
+        if (d.startsWith('geosite:')) skippedGeo.add(d);
+      }
+      if (!isIp && domains.any((d) => _matchesDomainPattern(target, d))) {
+        return finish(outTag, balTag, label);
+      }
+      continue;
+    }
+    if (ips != null && ips.isNotEmpty) {
+      for (final ip in ips) {
+        if (ip.startsWith('geoip:')) skippedGeo.add(ip);
+      }
+      if (isIp && ips.any((p) => _matchesIpPattern(target, p))) {
+        return finish(outTag, balTag, label);
+      }
+      continue;
+    }
+    // Catch-all rule (e.g. `network: tcp,udp`).
+    if (rule['network'] != null || rule['port'] != null) {
+      return finish(outTag, balTag, label);
+    }
+  }
+
+  final outbounds = ((config['outbounds'] as List?) ?? const [])
+      .whereType<Map>()
+      .toList();
+  final firstTag = outbounds.isNotEmpty
+      ? (outbounds.first['tag']?.toString() ?? 'proxy')
+      : 'proxy';
+  return finish(firstTag, null, 'default (first outbound)');
+}

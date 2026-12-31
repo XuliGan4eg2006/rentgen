@@ -5,12 +5,14 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../core/config_builder.dart';
 import '../core/core_installer.dart';
 import '../core/geo.dart';
 import '../core/http.dart';
 import '../core/latency.dart';
+import '../core/native_tun.dart';
 import '../core/paths.dart';
 import '../core/platform_integration.dart';
 import '../core/proxy_core.dart';
@@ -42,10 +44,12 @@ class AppController extends ChangeNotifier {
     this.paths,
     this.enableSystemIntegration = true,
     Future<IpGeo?> Function({int? proxyPort})? lookupExit,
+    NativeTunSession Function(void Function(String) onLine)? createTunSession,
   }) : settings = settings ?? SettingsStore(),
        logs = logs ?? LogStore(),
        _core = core ?? XrayCore(paths!),
        _lookupExitFn = lookupExit,
+       _tunSessionFactory = createTunSession,
        installer = paths == null ? null : CoreInstaller(paths),
        _storage = Storage(paths?.stateFile) {
     watchdog = ConnectionWatchdog(
@@ -55,6 +59,7 @@ class AppController extends ChangeNotifier {
       currentServer: () => selected,
       servers: () => _servers,
       activateServer: _activateServerForWatchdog,
+      isCoreProbing: () => _coreActivity.probeState == CoreProbeState.probing,
       onLog: (level, message) => this.logs.log(level, 'watchdog', message),
       onNotify: _say,
     )..addListener(notifyListeners);
@@ -70,6 +75,10 @@ class AppController extends ChangeNotifier {
 
   final ProxyCore _core;
   final Future<IpGeo?> Function({int? proxyPort})? _lookupExitFn;
+  final NativeTunSession Function(void Function(String) onLine)?
+      _tunSessionFactory;
+  NativeTunSession? _tunSession;
+  Map<String, dynamic>? _activeRunConfig;
   final CoreInstaller? installer;
   final Storage _storage;
   TrayBridge? _tray;
@@ -103,7 +112,7 @@ class AppController extends ChangeNotifier {
             _trafficHistory.removeAt(0);
           }
           _trafficHistory.add(s);
-          notifyListeners();
+          trafficNotifier.value = s;
         }),
       )
       ..add(
@@ -111,7 +120,7 @@ class AppController extends ChangeNotifier {
           if (_status == ConnectionStatus.disconnected && a.running) return;
           _coreActivity = a;
           _maybeRefreshExitOnSwitch(a);
-          notifyListeners();
+          coreActivityNotifier.value = a;
         }),
       )
       ..add(_core.crashes.listen((_) => _onCoreCrash()));
@@ -146,6 +155,7 @@ class AppController extends ChangeNotifier {
       _tray = TrayBridge(
         onToggleConnection: toggleConnection,
         onShowWindow: onShowWindow ?? () {},
+        onWake: _onSystemWake,
       );
       _syncTray();
     }
@@ -153,9 +163,75 @@ class AppController extends ChangeNotifier {
     coreVersion = await installer?.installedVersion();
     notifyListeners();
 
+    if (enableSystemIntegration &&
+        Platform.isMacOS &&
+        settings.mode == ConnectionMode.tun) {
+      await _tryRestoreTun();
+    }
     if (enableSystemIntegration) unawaited(_refreshUserGeo());
     unawaited(_updateDueSubscriptions());
-    if (settings.connectOnLaunch && _servers.isNotEmpty) unawaited(connect());
+    if (settings.connectOnLaunch &&
+        _servers.isNotEmpty &&
+        _status == ConnectionStatus.disconnected) {
+      unawaited(connect());
+    }
+  }
+
+  Future<void> _tryRestoreTun() async {
+    try {
+      final session = (_tunSessionFactory ??
+          (onLine) => NativeTunSession(onLine: onLine))(_onTunLine);
+      if (await session.restore()) {
+        _tunSession = session;
+        _status = ConnectionStatus.connected;
+        _connectedAt = DateTime.now();
+        _clock?.cancel();
+        _clock = Timer.periodic(
+          const Duration(seconds: 1),
+          (_) => clockTickNotifier.value++,
+        );
+        unawaited(session.exitCode.then((_) => _onTunExit(session)));
+        logs.log(LogLevel.info, 'tun', 'reattached to active macOS VPN tunnel');
+        notifyListeners();
+        _syncTray();
+      }
+    } catch (_) {
+      // Native VPN channel may not be present in unsigned local builds.
+    }
+  }
+
+  void _onTunLine(String line) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) return;
+    final level = trimmed.startsWith('rentgen-error:')
+        ? LogLevel.error
+        : LogLevel.info;
+    logs.log(level, 'tun', trimmed);
+  }
+
+  Future<void> _onTunExit(NativeTunSession session) async {
+    if (!identical(_tunSession, session)) return;
+    _tunSession = null;
+    if (_status != ConnectionStatus.connected) return;
+    await _teardown();
+    _status = ConnectionStatus.disconnected;
+    notifyListeners();
+    _syncTray();
+  }
+
+  void _onSystemWake() {
+    if (!isConnected || !settings.reconnectAutomatically) return;
+    logs.log(LogLevel.info, 'core', 'system woke from sleep — checking tunnel');
+    if (enableSystemIntegration &&
+        settings.mode == ConnectionMode.systemProxy) {
+      unawaited(
+        SystemProxy.enable(
+          httpPort: settings.httpPort,
+          socksPort: settings.socksPort,
+        ),
+      );
+    }
+    watchdog.kicked(delay: const Duration(seconds: 1));
   }
 
   Future<void> _refreshUserGeo() async {
@@ -228,11 +304,23 @@ class AppController extends ChangeNotifier {
   TrafficSample? _traffic;
   TrafficSample? get traffic => isConnected ? _traffic : null;
 
+  /// Scoped notifier for 1-second traffic updates (avoids rebuilding the whole
+  /// app tree every second).
+  final ValueNotifier<TrafficSample?> trafficNotifier = ValueNotifier(null);
+
   CoreActivity _coreActivity = CoreActivity.idle;
 
   /// Live snapshot of what Xray-core is doing right now (balancers,
   /// observatory probes, per-outbound traffic, recent routes).
   CoreActivity get coreActivity => _coreActivity;
+
+  /// Scoped notifier for live Xray core telemetry updates.
+  final ValueNotifier<CoreActivity> coreActivityNotifier = ValueNotifier(
+    CoreActivity.idle,
+  );
+
+  /// Scoped 1-second ticker for session duration & countdown labels.
+  final ValueNotifier<int> clockTickNotifier = ValueNotifier(0);
 
   /// How many one-second samples [trafficHistory] keeps (one minute).
   static const trafficHistoryLength = 60;
@@ -266,6 +354,35 @@ class AppController extends ChangeNotifier {
       settings.httpPort + 2 <= 65535 ? settings.httpPort + 2 : 10812;
 
   int get _apiPort => _metricsPort + 1 <= 65535 ? _metricsPort + 1 : 10813;
+
+  /// Evaluates how [target] (domain, URL, or IP) routes through the active
+  /// config (or the currently selected server's preview config when idle).
+  RouteTestResult? testRoute(String target) {
+    final trimmed = target.trim();
+    if (trimmed.isEmpty) return null;
+    final server = selected;
+    final config =
+        _activeRunConfig ??
+        (server == null
+            ? null
+            : buildRunConfig(
+                server,
+                BuildOptions(
+                  settings: settings,
+                  metricsPort: _metricsPort,
+                  apiPort: _apiPort,
+                  hasGeoip: installer?.hasGeoip ?? false,
+                  hasGeosite: installer?.hasGeosite ?? false,
+                  localCountry: userGeo?.countryCode,
+                ),
+              ));
+    if (config == null) return null;
+    return evaluateRoute(
+      config,
+      trimmed,
+      activity: isConnected ? _coreActivity : null,
+    );
+  }
 
   Future<void> overrideBalancer(String balancerTag, String? targetTag) async {
     if (!isConnected) return;
@@ -309,49 +426,71 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     _syncTray();
     try {
-      if (installer != null && !installer!.isInstalled) {
-        logs.log(LogLevel.info, 'core', 'Xray-core not found, downloading…');
-        await installCore();
-        if (!installer!.isInstalled) {
-          throw CoreStartException('Xray-core is not installed');
-        }
-      }
-      final config = buildRunConfig(
-        server,
-        BuildOptions(
-          settings: settings,
-          metricsPort: _metricsPort,
-          apiPort: _apiPort,
-          hasGeoip: installer?.hasGeoip ?? false,
-          hasGeosite: installer?.hasGeosite ?? false,
-          localCountry: userGeo?.countryCode,
-        ),
-      );
-      logs.log(
-        LogLevel.info,
-        'core',
-        'starting ${server.name} (${server.stack})',
-      );
-      await _core.start(
-        config,
-        readyPort: settings.socksPort,
+      final opts = BuildOptions(
+        settings: settings,
         metricsPort: _metricsPort,
         apiPort: _apiPort,
+        hasGeoip: installer?.hasGeoip ?? false,
+        hasGeosite: installer?.hasGeosite ?? false,
+        localCountry: userGeo?.countryCode,
       );
 
-      if (enableSystemIntegration &&
-          settings.mode == ConnectionMode.systemProxy) {
-        final errors = await SystemProxy.enable(
-          httpPort: settings.httpPort,
-          socksPort: settings.socksPort,
+      if (settings.mode == ConnectionMode.tun) {
+        final config = buildTunConfig(server, opts);
+        _activeRunConfig = config;
+        logs.log(
+          LogLevel.info,
+          'tun',
+          'starting native VPN for ${server.name} (${server.stack})',
         );
-        for (final e in errors) {
-          logs.log(LogLevel.warning, 'proxy', e);
-        }
-        if (errors.isNotEmpty) {
-          _say(
-            'Could not set the system proxy on every network service — see Logs',
+        final session = (_tunSessionFactory ??
+            (onLine) => NativeTunSession(onLine: onLine))(_onTunLine);
+        _tunSession = session;
+        try {
+          await session.start(config);
+        } on MissingPluginException {
+          _tunSession = null;
+          throw CoreStartException(
+            'Native VPN is unavailable in this build — see docs/native-vpn.md or switch to System proxy',
           );
+        }
+        unawaited(session.exitCode.then((_) => _onTunExit(session)));
+      } else {
+        if (installer != null && !installer!.isInstalled) {
+          logs.log(LogLevel.info, 'core', 'Xray-core not found, downloading…');
+          await installCore();
+          if (!installer!.isInstalled) {
+            throw CoreStartException('Xray-core is not installed');
+          }
+        }
+        final config = buildRunConfig(server, opts);
+        _activeRunConfig = config;
+        logs.log(
+          LogLevel.info,
+          'core',
+          'starting ${server.name} (${server.stack})',
+        );
+        await _core.start(
+          config,
+          readyPort: settings.socksPort,
+          metricsPort: _metricsPort,
+          apiPort: _apiPort,
+        );
+
+        if (enableSystemIntegration &&
+            settings.mode == ConnectionMode.systemProxy) {
+          final errors = await SystemProxy.enable(
+            httpPort: settings.httpPort,
+            socksPort: settings.socksPort,
+          );
+          for (final e in errors) {
+            logs.log(LogLevel.warning, 'proxy', e);
+          }
+          if (errors.isNotEmpty) {
+            _say(
+              'Could not set the system proxy on every network service — see Logs',
+            );
+          }
         }
       }
 
@@ -361,7 +500,7 @@ class AppController extends ChangeNotifier {
       _clock?.cancel();
       _clock = Timer.periodic(
         const Duration(seconds: 1),
-        (_) => notifyListeners(),
+        (_) => clockTickNotifier.value++,
       );
       _persist();
       if (enableSystemIntegration) unawaited(_lookupExit(server.id));
@@ -371,7 +510,14 @@ class AppController extends ChangeNotifier {
     } catch (e) {
       logs.log(LogLevel.error, 'core', 'failed to connect: $e');
       _say('Connection failed: $e');
+      if (_tunSession != null) {
+        try {
+          await _tunSession!.stop();
+        } catch (_) {}
+        _tunSession = null;
+      }
       await _core.stop();
+      _activeRunConfig = null;
       _status = ConnectionStatus.disconnected;
     }
     notifyListeners();
@@ -447,13 +593,25 @@ class AppController extends ChangeNotifier {
         logs.log(LogLevel.warning, 'proxy', e);
       }
     }
+    final tun = _tunSession;
+    _tunSession = null;
+    if (tun != null) {
+      try {
+        await tun.stop();
+      } catch (e) {
+        logs.log(LogLevel.warning, 'tun', 'failed to stop native VPN: $e');
+      }
+    }
     await _core.stop();
+    _activeRunConfig = null;
     _clock?.cancel();
     _clock = null;
     _connectedAt = null;
     _traffic = null;
     _trafficHistory.clear();
+    trafficNotifier.value = null;
     _coreActivity = CoreActivity.idle;
+    coreActivityNotifier.value = CoreActivity.idle;
     _lastExitOutbound = null;
     _lastExitLookupAt = null;
     exitIp = null;
@@ -558,6 +716,10 @@ class AppController extends ChangeNotifier {
     settings.routingPreset,
     settings.domainStrategy,
     settings.blockAds,
+    settings.applyRoutingToJsonProfiles,
+    settings.sniffingRouteOnly,
+    for (final r in settings.customRules)
+      '${r.enabled}:${r.action.name}:${r.matchType.name}:${r.pattern}',
     settings.remoteDns,
     settings.directDns,
     settings.fakeDns,
@@ -574,17 +736,9 @@ class AppController extends ChangeNotifier {
     watchdog.onSettingsChanged(wasEnabled: wasWatchdogEnabled);
     _syncTray();
     if (settings.mode != _lastMode) {
-      final mode = settings.mode;
-      _lastMode = mode;
-      if (isConnected && enableSystemIntegration) {
-        unawaited(
-          mode == ConnectionMode.systemProxy
-              ? SystemProxy.enable(
-                  httpPort: settings.httpPort,
-                  socksPort: settings.socksPort,
-                )
-              : SystemProxy.disable(),
-        );
+      _lastMode = settings.mode;
+      if (isConnected) {
+        unawaited(reconnect());
       }
     }
     final sig = _settingsSignature();
@@ -985,39 +1139,81 @@ class AppController extends ChangeNotifier {
     watchdog.pause();
     notifyListeners();
     var failed = 0;
+    void recordResult(Server target, int? ms, Object? error) {
+      if (_closing || tester.isCancelled) return;
+      if (ms == null) {
+        failed++;
+        if (error != null) {
+          logs.log(LogLevel.warning, 'latency', '${target.name}: $error');
+        }
+      }
+      _servers = [
+        for (final s in _servers)
+          if (s.id == target.id && identical(s.config, target.config))
+            s.copyWith(
+              pingMs: ms,
+              clearPing: ms == null,
+              pingFailed: ms == null,
+            )
+          else
+            s,
+      ];
+      _pingStates.remove(target.id);
+      latencyCompleted++;
+      notifyListeners();
+    }
+
     try {
-      await runPool<void>([
-        for (final target in targets)
-          () async {
-            if (_closing || tester.isCancelled) return;
-            _pingStates[target.id] = PingStatus.testing;
-            notifyListeners();
-            int? ms;
-            try {
-              ms = await tester.probe(target, probePaths);
-            } catch (error) {
-              failed++;
-              if (!_closing && !tester.isCancelled) {
-                logs.log(LogLevel.warning, 'latency', '${target.name}: $error');
+      final linkTargets = [
+        for (final t in targets)
+          if (t.kind == ServerKind.link) t,
+      ];
+      final useBatch = linkTargets.length >= 8;
+      final isolatedTargets = [
+        for (final t in targets)
+          if (!useBatch || t.kind != ServerKind.link) t,
+      ];
+
+      // For large share-link lists, batch up to 16 single-outbound profiles
+      // per shared Xray process to avoid spawning dozens of subprocesses.
+      if (useBatch) {
+        const batchSize = 16;
+        for (var i = 0; i < linkTargets.length; i += batchSize) {
+          if (_closing || tester.isCancelled) break;
+          final chunk = linkTargets.sublist(
+            i,
+            (i + batchSize).clamp(0, linkTargets.length),
+          );
+          await tester.probeBatch(
+            chunk,
+            probePaths,
+            concurrency: concurrency,
+            onStart: (s) {
+              if (_closing || tester.isCancelled) return;
+              _pingStates[s.id] = PingStatus.testing;
+              notifyListeners();
+            },
+            onResult: recordResult,
+          );
+        }
+      }
+
+      if (isolatedTargets.isNotEmpty && !_closing && !tester.isCancelled) {
+        await runPool<void>([
+          for (final target in isolatedTargets)
+            () async {
+              if (_closing || tester.isCancelled) return;
+              _pingStates[target.id] = PingStatus.testing;
+              notifyListeners();
+              try {
+                final ms = await tester.probe(target, probePaths);
+                recordResult(target, ms, null);
+              } catch (error) {
+                recordResult(target, null, error);
               }
-            }
-            if (_closing || tester.isCancelled) return;
-            _servers = [
-              for (final s in _servers)
-                if (s.id == target.id && identical(s.config, target.config))
-                  s.copyWith(
-                    pingMs: ms,
-                    clearPing: ms == null,
-                    pingFailed: ms == null,
-                  )
-                else
-                  s,
-            ];
-            _pingStates.remove(target.id);
-            latencyCompleted++;
-            notifyListeners();
-          },
-      ], concurrency: concurrency);
+            },
+        ], concurrency: concurrency);
+      }
       if (!_closing) {
         logs.log(
           LogLevel.info,
@@ -1136,6 +1332,9 @@ class AppController extends ChangeNotifier {
     watchdog.dispose();
     logs.dispose();
     settings.dispose();
+    trafficNotifier.dispose();
+    coreActivityNotifier.dispose();
+    clockTickNotifier.dispose();
     _messages.close();
     super.dispose();
   }

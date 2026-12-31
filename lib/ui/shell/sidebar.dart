@@ -187,54 +187,62 @@ class _StatusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final status = app.status;
-    final server = app.selected;
-    final title = switch (status) {
-      ConnectionStatus.connected => 'Connected',
-      ConnectionStatus.connecting => 'Connecting…',
-      ConnectionStatus.disconnecting => 'Disconnecting…',
-      ConnectionStatus.disconnected => 'Not connected',
-    };
-    // Under the server: the session while connected, otherwise what is going on.
-    final String? detail = switch (status) {
-      ConnectionStatus.connected => app.sessionLabel,
-      ConnectionStatus.connecting when app.coreInstallProgress != null =>
-        'Downloading Xray-core… ${(app.coreInstallProgress! * 100).round()}%',
-      ConnectionStatus.connecting => 'Establishing tunnel…',
-      ConnectionStatus.disconnecting => 'Closing the tunnel',
-      ConnectionStatus.disconnected when server == null =>
-        'Add a subscription to get started',
-      ConnectionStatus.disconnected => null,
-    };
-    final ip = app.isConnected ? app.exitIp : null;
+    return ValueListenableBuilder<int>(
+      valueListenable: app.clockTickNotifier,
+      builder: (context, _, _) {
+        final status = app.status;
+        final server = app.selected;
+        final title = switch (status) {
+          ConnectionStatus.connected => 'Connected',
+          ConnectionStatus.connecting => 'Connecting…',
+          ConnectionStatus.disconnecting => 'Disconnecting…',
+          ConnectionStatus.disconnected => 'Not connected',
+        };
+        // Under the server: the session while connected, otherwise what is going on.
+        final String? detail = switch (status) {
+          ConnectionStatus.connected => app.sessionLabel,
+          ConnectionStatus.connecting when app.coreInstallProgress != null =>
+            'Downloading Xray-core… ${(app.coreInstallProgress! * 100).round()}%',
+          ConnectionStatus.connecting => 'Establishing tunnel…',
+          ConnectionStatus.disconnecting => 'Closing the tunnel',
+          ConnectionStatus.disconnected when server == null =>
+            'Add a subscription to get started',
+          ConnectionStatus.disconnected => null,
+        };
+        final ip = app.isConnected ? app.exitIp : null;
 
-    return _SidebarCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+        return _SidebarCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              StatusDot(on: app.isConnected),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+              Row(
+                children: [
+                  StatusDot(on: app.isConnected),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
+              const SizedBox(height: 6),
+              _line(server?.shortName ?? 'No server selected'),
+              if (detail != null) ...[
+                const SizedBox(height: 4),
+                _line(detail),
+              ],
+              if (ip != null) ...[const SizedBox(height: 4), _line('IP $ip')],
             ],
           ),
-          const SizedBox(height: 6),
-          _line(server?.shortName ?? 'No server selected'),
-          if (detail != null) ...[const SizedBox(height: 4), _line(detail)],
-          if (ip != null) ...[const SizedBox(height: 4), _line('IP $ip')],
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -316,10 +324,13 @@ class _WatchdogCard extends StatelessWidget {
                   ? AppColors.onSurfaceVariant
                   : AppColors.sectionLabel,
             ),
-          _row(
-            'Next check',
-            snap.nextCheckLabel(DateTime.now(), enabled: true),
-            AppColors.sectionLabel,
+          ValueListenableBuilder<int>(
+            valueListenable: app.clockTickNotifier,
+            builder: (context, _, _) => _row(
+              'Next check',
+              snap.nextCheckLabel(DateTime.now(), enabled: true),
+              AppColors.sectionLabel,
+            ),
           ),
           if (snap.message.isNotEmpty) ...[
             const SizedBox(height: 6),
@@ -392,6 +403,16 @@ class _CoreActivityCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        app.coreActivityNotifier,
+        app.clockTickNotifier,
+      ]),
+      builder: (context, _) => _buildCard(context),
+    );
+  }
+
+  Widget _buildCard(BuildContext context) {
     final status = app.status;
     if (status == ConnectionStatus.disconnected ||
         status == ConnectionStatus.disconnecting) {
