@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/core_activity.dart';
 import '../models/log_entry.dart';
+import 'config_builder.dart';
 import 'paths.dart';
 
 /// Bytes/second measured over the last sampling interval.
@@ -208,7 +209,7 @@ class XrayCore implements ProxyCore {
     final p = await Process.start(
       paths.xrayBinary,
       ['run', '-c', cfg.path],
-      environment: {'XRAY_LOCATION_ASSET': paths.coreDir.path},
+      environment: xrayProcessEnvironment(paths.coreDir.path),
       workingDirectory: paths.coreDir.path,
     );
     _process = p;
@@ -281,7 +282,8 @@ class XrayCore implements ProxyCore {
     _metricsClient?.close(force: true);
     _metricsClient = HttpClient()
       ..connectionTimeout = const Duration(milliseconds: 800)
-      ..idleTimeout = const Duration(seconds: 15);
+      ..idleTimeout = const Duration(seconds: 15)
+      ..findProxy = (_) => 'DIRECT';
     _emitActivityNow();
     _statsTimer?.cancel();
     _statsTimer = Timer.periodic(
@@ -474,6 +476,7 @@ class XrayCore implements ProxyCore {
           final res = await Process.run(
             paths.xrayBinary,
             ['api', 'bi', '--server=127.0.0.1:$port', b.tag],
+            environment: xrayProcessEnvironment(paths.coreDir.path),
             workingDirectory: paths.coreDir.path,
           ).timeout(const Duration(seconds: 2));
           if (res.exitCode == 0) {
@@ -521,6 +524,7 @@ class XrayCore implements ProxyCore {
     final res = await Process.run(
       paths.xrayBinary,
       args,
+      environment: xrayProcessEnvironment(paths.coreDir.path),
       workingDirectory: paths.coreDir.path,
     ).timeout(const Duration(seconds: 3));
     if (res.exitCode != 0) {

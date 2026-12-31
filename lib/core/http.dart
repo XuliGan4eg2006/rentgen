@@ -20,6 +20,8 @@ HttpClient _client(int? proxyPort, Duration timeout) {
     ..userAgent = _userAgent;
   if (proxyPort != null) {
     c.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
+  } else {
+    c.findProxy = (_) => 'DIRECT';
   }
   return c;
 }

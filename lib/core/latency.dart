@@ -3,24 +3,41 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../models/server.dart';
+import 'config_builder.dart';
 import 'paths.dart';
 
-/// Match Tuiray's private probe config, preserving profile routing/balancers.
+const _replacedPingInboundProtocols = {'socks', 'http', 'tun', 'mixed'};
+
+/// Match Tuiray's private probe config, preserving profile routing/balancers
+/// and internal loopback inbounds (e.g. `lo-in-1` `dokodemo-door` port 0).
 Map<String, dynamic> buildPingConfig(Server server, int port) {
-  final config = jsonDecode(
-    jsonEncode(
-      server.kind == ServerKind.json
-          ? server.config
-          : {
-              'outbounds': [server.config],
-            },
-    ),
-  ) as Map<String, dynamic>;
-  final sniffing = ((config['inbounds'] as List?) ?? [])
+  final config =
+      jsonDecode(
+            jsonEncode(
+              server.kind == ServerKind.json
+                  ? server.config
+                  : {
+                      'outbounds': [server.config],
+                    },
+            ),
+          )
+          as Map<String, dynamic>;
+  final originalInbounds = ((config['inbounds'] as List?) ?? const [])
       .whereType<Map>()
+      .map((m) => m.cast<String, dynamic>())
+      .toList();
+  final sniffing = originalInbounds
       .map((i) => i['sniffing'])
       .whereType<Map>()
       .firstOrNull;
+  // Preserve internal portless inbounds (such as `dokodemo-door` with port 0)
+  // used by multi-tier loopback balancers (`tier-0 -> lo-out-1 -> lo-in-1`).
+  final internalInbounds = [
+    for (final ib in originalInbounds)
+      if (!_replacedPingInboundProtocols.contains(ib['protocol']) &&
+          ((ib['port'] as num?)?.toInt() ?? 0) == 0)
+        ib,
+  ];
   config['inbounds'] = [
     {
       'tag': 'socks',
@@ -36,11 +53,14 @@ Map<String, dynamic> buildPingConfig(Server server, int port) {
             'routeOnly': false,
           },
     },
+    ...internalInbounds,
   ];
   config['log'] = {'loglevel': 'error'};
   // App control listeners must not collide with the active connection.
   config.remove('metrics');
   config.remove('api');
+  config.remove('remarks');
+  normalizeXrayConfig(config);
   return config;
 }
 
@@ -74,12 +94,14 @@ Map<String, dynamic> buildBatchPingConfig(
       'outboundTag': outTag,
     });
   }
-  return {
+  final config = <String, dynamic>{
     'log': {'loglevel': 'error'},
     'inbounds': inbounds,
     'outbounds': outbounds,
     'routing': {'rules': rules},
   };
+  normalizeXrayConfig(config);
+  return config;
 }
 
 const kDefaultProbeUrl = 'http://cp.cloudflare.com/generate_204';
@@ -406,13 +428,26 @@ class LatencyTester {
       final p = await Process.start(
         paths.xrayBinary,
         ['run', '-c', config.path],
-        environment: {'XRAY_LOCATION_ASSET': paths.coreDir.path},
+        environment: xrayProcessEnvironment(paths.coreDir.path),
         workingDirectory: paths.coreDir.path,
       );
       process = p;
       _processes.add(p);
-      p.stdout.drain<void>();
-      p.stderr.drain<void>();
+      final output = <String>[];
+      void collect(String line) {
+        final t = line.trim();
+        if (t.isEmpty) return;
+        output.add(t);
+        if (output.length > 20) output.removeAt(0);
+      }
+      p.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(collect, onError: (_) {});
+      p.stderr
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(collect, onError: (_) {});
       if (_closed) throw StateError('Latency check cancelled');
       var exited = false;
       unawaited(p.exitCode.then((_) => exited = true));
@@ -433,7 +468,19 @@ class LatencyTester {
         }
       }
       if (!ready || _closed || exited) {
-        throw StateError('Probe Xray did not start');
+        final detail = output
+            .where(
+              (l) =>
+                  l.contains('Failed') ||
+                  l.contains('failed') ||
+                  l.contains('[Error]'),
+            )
+            .lastOrNull;
+        throw StateError(
+          detail != null
+              ? 'Probe Xray failed: ${detail.length > 180 ? '${detail.substring(0, 180)}…' : detail}'
+              : 'Probe Xray did not start',
+        );
       }
       int? best;
       Object? lastError;
@@ -504,7 +551,7 @@ class LatencyTester {
       final p = await Process.start(
         paths.xrayBinary,
         ['run', '-c', config.path],
-        environment: {'XRAY_LOCATION_ASSET': paths.coreDir.path},
+        environment: xrayProcessEnvironment(paths.coreDir.path),
         workingDirectory: paths.coreDir.path,
       );
       process = p;

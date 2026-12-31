@@ -152,11 +152,104 @@ void _applyAppSections(Map<String, dynamic> c, BuildOptions o) {
   }
 }
 
+/// Environment passed to `xray` subprocesses so Xray never inherits shell
+/// proxy variables (`http_proxy`, `ALL_PROXY`, etc.) from the host.
+Map<String, String> xrayProcessEnvironment(String assetDir) => {
+  'XRAY_LOCATION_ASSET': assetDir,
+  'HTTP_PROXY': '',
+  'HTTPS_PROXY': '',
+  'ALL_PROXY': '',
+  'http_proxy': '',
+  'https_proxy': '',
+  'all_proxy': '',
+  'NO_PROXY': '*',
+  'no_proxy': '*',
+};
+
+/// Migrates a single outbound from Xray's legacy `settings.vnext` /
+/// `settings.servers` array form (removed in Xray 26.12.31) to flat `settings`
+/// (`address`, `port`, user fields directly inside `settings`).
+///
+/// Leaves already-flat outbounds and unrelated protocols untouched.
+void normalizeXrayOutbound(Map<String, dynamic> outbound) {
+  final proto = outbound['protocol']?.toString().toLowerCase();
+  final rawSettings = outbound['settings'];
+  if (rawSettings is! Map) return;
+  final settings = rawSettings.cast<String, dynamic>();
+
+  if (proto == 'vless' || proto == 'vmess') {
+    final vnext = settings['vnext'];
+    if (vnext is List && vnext.isNotEmpty && vnext.first is Map) {
+      final server = (vnext.first as Map).cast<String, dynamic>();
+      final users = server['users'];
+      final user = (users is List && users.isNotEmpty && users.first is Map)
+          ? (users.first as Map).cast<String, dynamic>()
+          : const <String, dynamic>{};
+      final flat = <String, dynamic>{
+        for (final entry in settings.entries)
+          if (entry.key != 'vnext') entry.key: entry.value,
+      };
+      for (final key in const ['address', 'port']) {
+        if (server.containsKey(key) && !flat.containsKey(key)) {
+          flat[key] = server[key];
+        }
+      }
+      for (final entry in user.entries) {
+        flat.putIfAbsent(entry.key, () => entry.value);
+      }
+      outbound['settings'] = flat;
+    }
+    return;
+  }
+
+  if (proto == 'trojan' ||
+      proto == 'shadowsocks' ||
+      proto == 'socks' ||
+      proto == 'http') {
+    final servers = settings['servers'];
+    if (servers is List && servers.isNotEmpty && servers.first is Map) {
+      final server = (servers.first as Map).cast<String, dynamic>();
+      final users = server['users'];
+      final user = (users is List && users.isNotEmpty && users.first is Map)
+          ? (users.first as Map).cast<String, dynamic>()
+          : const <String, dynamic>{};
+      final flat = <String, dynamic>{
+        for (final entry in settings.entries)
+          if (entry.key != 'servers') entry.key: entry.value,
+      };
+      for (final entry in server.entries) {
+        if (entry.key == 'users') continue;
+        flat.putIfAbsent(entry.key, () => entry.value);
+      }
+      for (final entry in user.entries) {
+        flat.putIfAbsent(entry.key, () => entry.value);
+      }
+      outbound['settings'] = flat;
+    }
+  }
+}
+
+/// Normalizes all outbounds in [config] for Xray 26.12+ compatibility.
+void normalizeXrayConfig(Map<String, dynamic> config) {
+  final outbounds = config['outbounds'];
+  if (outbounds is! List) return;
+  for (final ob in outbounds) {
+    if (ob is Map<String, dynamic>) {
+      normalizeXrayOutbound(ob);
+    } else if (ob is Map) {
+      final cast = ob.cast<String, dynamic>();
+      normalizeXrayOutbound(cast);
+    }
+  }
+}
+
 /// Produces the config passed to `xray run`.
 Map<String, dynamic> buildRunConfig(Server server, BuildOptions o) {
-  return server.kind == ServerKind.json
+  final config = server.kind == ServerKind.json
       ? _fromJsonProfile(server, o)
       : _fromLink(server, o);
+  normalizeXrayConfig(config);
+  return config;
 }
 
 /// Produces the config passed to macOS `PacketTunnelProvider` (`LibXray`),

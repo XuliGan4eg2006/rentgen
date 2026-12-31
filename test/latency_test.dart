@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rentgen/core/config_builder.dart';
 import 'package:rentgen/core/latency.dart';
+import 'package:rentgen/core/share_link.dart';
 import 'package:rentgen/models/server.dart';
 
 void main() {
@@ -204,4 +206,178 @@ void main() {
       }
     },
   );
+
+  test('normalizeXrayConfig flattens legacy vnext/servers for Xray 26.12+', () {
+    final cfg = <String, dynamic>{
+      'outbounds': [
+        {
+          'tag': 'vless-1',
+          'protocol': 'vless',
+          'settings': {
+            'vnext': [
+              {
+                'address': '1.2.3.4',
+                'port': 443,
+                'users': [
+                  {'id': 'uuid-1', 'encryption': 'none', 'flow': 'xtls-rprx-vision'},
+                ],
+              },
+            ],
+          },
+        },
+        {
+          'tag': 'vmess-1',
+          'protocol': 'vmess',
+          'settings': {
+            'vnext': [
+              {
+                'address': '2.3.4.5',
+                'port': 8443,
+                'users': [
+                  {'id': 'uuid-2', 'alterId': 0, 'security': 'auto'},
+                ],
+              },
+            ],
+          },
+        },
+        {
+          'tag': 'trojan-1',
+          'protocol': 'trojan',
+          'settings': {
+            'servers': [
+              {'address': '3.4.5.6', 'port': 443, 'password': 'pw'},
+            ],
+          },
+        },
+        {
+          'tag': 'ss-1',
+          'protocol': 'shadowsocks',
+          'settings': {
+            'servers': [
+              {
+                'address': '4.5.6.7',
+                'port': 8388,
+                'method': 'aes-128-gcm',
+                'password': 'secret',
+              },
+            ],
+          },
+        },
+        {
+          'tag': 'socks-1',
+          'protocol': 'socks',
+          'settings': {
+            'servers': [
+              {
+                'address': '127.0.0.1',
+                'port': 1080,
+                'users': [
+                  {'user': 'u', 'pass': 'p'},
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    normalizeXrayConfig(cfg);
+    final obs = (cfg['outbounds'] as List).cast<Map>();
+    expect(obs[0]['settings'], {
+      'address': '1.2.3.4',
+      'port': 443,
+      'id': 'uuid-1',
+      'encryption': 'none',
+      'flow': 'xtls-rprx-vision',
+    });
+    expect(obs[1]['settings'], {
+      'address': '2.3.4.5',
+      'port': 8443,
+      'id': 'uuid-2',
+      'alterId': 0,
+      'security': 'auto',
+    });
+    expect(obs[2]['settings'], {
+      'address': '3.4.5.6',
+      'port': 443,
+      'password': 'pw',
+    });
+    expect(obs[3]['settings'], {
+      'address': '4.5.6.7',
+      'port': 8388,
+      'method': 'aes-128-gcm',
+      'password': 'secret',
+    });
+    expect(obs[4]['settings'], {
+      'address': '127.0.0.1',
+      'port': 1080,
+      'user': 'u',
+      'pass': 'p',
+    });
+  });
+
+  test('buildPingConfig preserves port-0 loopback inbounds and flattens vnext', () {
+    final server = Server(
+      id: 'loop',
+      name: 'Tiered',
+      kind: ServerKind.json,
+      config: {
+        'inbounds': [
+          {'tag': 'socks', 'protocol': 'socks', 'port': 10808},
+          {'tag': 'http', 'protocol': 'http', 'port': 10809},
+          {'tag': 'lo-in-1', 'protocol': 'dokodemo-door', 'port': 0},
+        ],
+        'outbounds': [
+          {
+            'tag': 'node',
+            'protocol': 'vless',
+            'settings': {
+              'vnext': [
+                {
+                  'address': 'example.com',
+                  'port': 443,
+                  'users': [
+                    {'id': 'abc', 'encryption': 'none'},
+                  ],
+                },
+              ],
+            },
+          },
+          {'tag': 'lo-out-1', 'protocol': 'loopback', 'settings': {'inboundTag': 'lo-in-1'}},
+        ],
+      },
+    );
+    final cfg = buildPingConfig(server, 45678);
+    final inbounds = (cfg['inbounds'] as List).cast<Map>();
+    expect(inbounds.map((i) => i['tag']), ['socks', 'lo-in-1']);
+    final ob = ((cfg['outbounds'] as List).first as Map)['settings'] as Map;
+    expect(ob.containsKey('vnext'), isFalse);
+    expect(ob['address'], 'example.com');
+    expect(ob['id'], 'abc');
+  });
+
+  test('share link parser emits flat settings and round-trips outboundToLink', () {
+    final parsed = parseShareLink(
+      'vless://11111111-1111-4111-8111-111111111111@example.com:443?security=tls&type=ws&path=%2Fws#Node',
+    );
+    final settings = parsed.outbound['settings'] as Map;
+    expect(settings.containsKey('vnext'), isFalse);
+    expect(settings['address'], 'example.com');
+    expect(settings['port'], 443);
+    expect(settings['id'], '11111111-1111-4111-8111-111111111111');
+    final link = outboundToLink(parsed.outbound, 'Node');
+    expect(link, contains('vless://11111111-1111-4111-8111-111111111111@example.com:443'));
+  });
+
+  test('xrayProcessEnvironment clears host proxy environment variables', () {
+    final env = xrayProcessEnvironment('/tmp/core');
+    expect(env['XRAY_LOCATION_ASSET'], '/tmp/core');
+    expect(env['HTTP_PROXY'], '');
+    expect(env['HTTPS_PROXY'], '');
+    expect(env['ALL_PROXY'], '');
+    expect(env['http_proxy'], '');
+    expect(env['https_proxy'], '');
+    expect(env['all_proxy'], '');
+    expect(env['NO_PROXY'], '*');
+  });
 }

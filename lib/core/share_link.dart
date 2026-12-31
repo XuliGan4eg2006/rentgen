@@ -77,25 +77,15 @@ ParsedLink _parseVlessTrojan(String raw, String protocol) {
   final host = _host(u);
   final Map<String, dynamic> settings = protocol == 'vless'
       ? {
-          'vnext': [
-            {
-              'address': host,
-              'port': u.port,
-              'users': [
-                {
-                  'id': cred,
-                  'encryption': q['encryption']?.isNotEmpty == true ? q['encryption'] : 'none',
-                  if (q['flow']?.isNotEmpty == true) 'flow': q['flow'],
-                },
-              ],
-            },
-          ],
+          'address': host,
+          'port': u.port,
+          'id': cred,
+          'encryption': q['encryption']?.isNotEmpty == true
+              ? q['encryption']
+              : 'none',
+          if (q['flow']?.isNotEmpty == true) 'flow': q['flow'],
         }
-      : {
-          'servers': [
-            {'address': host, 'port': u.port, 'password': cred},
-          ],
-        };
+      : {'address': host, 'port': u.port, 'password': cred};
   final outbound = {
     'tag': 'proxy',
     'protocol': protocol,
@@ -136,19 +126,11 @@ ParsedLink _parseVmess(String raw) {
     'tag': 'proxy',
     'protocol': 'vmess',
     'settings': {
-      'vnext': [
-        {
-          'address': host,
-          'port': port,
-          'users': [
-            {
-              'id': s('id'),
-              'alterId': int.tryParse(s('aid')) ?? 0,
-              'security': s('scy').isEmpty ? 'auto' : s('scy'),
-            },
-          ],
-        },
-      ],
+      'address': host,
+      'port': port,
+      'id': s('id'),
+      'alterId': int.tryParse(s('aid')) ?? 0,
+      'security': s('scy').isEmpty ? 'auto' : s('scy'),
     },
     'streamSettings': buildStreamSettings(
       network: s('net').isEmpty ? 'tcp' : s('net'),
@@ -199,9 +181,10 @@ ParsedLink _parseShadowsocks(String raw) {
       'tag': 'proxy',
       'protocol': 'shadowsocks',
       'settings': {
-        'servers': [
-          {'address': host, 'port': port, 'method': method, 'password': password},
-        ],
+        'address': host,
+        'port': port,
+        'method': method,
+        'password': password,
       },
     },
     raw,
@@ -357,24 +340,47 @@ String? outboundToLink(Map<String, dynamic> o, String name) {
 
   switch (protocol) {
     case 'vless':
-      final v = ((settings['vnext'] as List?) ?? const []).cast<Map>().firstOrNull;
-      final u = ((v?['users'] as List?) ?? const []).cast<Map>().firstOrNull;
+      final v =
+          ((settings['vnext'] as List?) ?? const []).cast<Map>().firstOrNull ??
+          (settings['address'] != null ? settings : null);
+      final u =
+          ((v?['users'] as List?) ?? const []).cast<Map>().firstOrNull ??
+          (settings['id'] != null ? settings : null);
       if (v == null || u == null) return null;
-      final q = {'encryption': (u['encryption'] ?? 'none').toString(), ...streamParams()};
-      if ((u['flow'] ?? '').toString().isNotEmpty) q['flow'] = u['flow'].toString();
+      final q = {
+        'encryption': (u['encryption'] ?? 'none').toString(),
+        ...streamParams(),
+      };
+      if ((u['flow'] ?? '').toString().isNotEmpty) {
+        q['flow'] = u['flow'].toString();
+      }
       return 'vless://${u['id']}@${hostPart(v['address'].toString())}:${v['port']}?${query(q)}#$frag';
     case 'trojan':
-      final s = ((settings['servers'] as List?) ?? const []).cast<Map>().firstOrNull;
+      final s =
+          ((settings['servers'] as List?) ?? const [])
+              .cast<Map>()
+              .firstOrNull ??
+          (settings['address'] != null ? settings : null);
       if (s == null) return null;
       return 'trojan://${Uri.encodeComponent(s['password'].toString())}@${hostPart(s['address'].toString())}:${s['port']}?${query(streamParams())}#$frag';
     case 'shadowsocks':
-      final s = ((settings['servers'] as List?) ?? const []).cast<Map>().firstOrNull;
+      final s =
+          ((settings['servers'] as List?) ?? const [])
+              .cast<Map>()
+              .firstOrNull ??
+          (settings['address'] != null ? settings : null);
       if (s == null) return null;
-      final cred = base64Url.encode(utf8.encode('${s['method']}:${s['password']}')).replaceAll('=', '');
+      final cred = base64Url
+          .encode(utf8.encode('${s['method']}:${s['password']}'))
+          .replaceAll('=', '');
       return 'ss://$cred@${hostPart(s['address'].toString())}:${s['port']}#$frag';
     case 'vmess':
-      final v = ((settings['vnext'] as List?) ?? const []).cast<Map>().firstOrNull;
-      final u = ((v?['users'] as List?) ?? const []).cast<Map>().firstOrNull;
+      final v =
+          ((settings['vnext'] as List?) ?? const []).cast<Map>().firstOrNull ??
+          (settings['address'] != null ? settings : null);
+      final u =
+          ((v?['users'] as List?) ?? const []).cast<Map>().firstOrNull ??
+          (settings['id'] != null ? settings : null);
       if (v == null || u == null) return null;
       final p = streamParams();
       final j = {
