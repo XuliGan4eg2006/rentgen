@@ -44,6 +44,44 @@ Map<String, dynamic> buildPingConfig(Server server, int port) {
   return config;
 }
 
+/// Builds a single Xray config that tests many [ServerKind.link] servers at
+/// once, binding one local SOCKS inbound per server and routing it 1:1 to that
+/// server's outbound. Avoids spawning a separate Xray process per link.
+Map<String, dynamic> buildBatchPingConfig(
+  List<({Server server, int port})> entries,
+) {
+  final inbounds = <Map<String, dynamic>>[];
+  final outbounds = <Map<String, dynamic>>[];
+  final rules = <Map<String, dynamic>>[];
+  for (final (i, entry) in entries.indexed) {
+    final inTag = 'in-$i';
+    final outTag = 'out-$i';
+    inbounds.add({
+      'tag': inTag,
+      'listen': '127.0.0.1',
+      'port': entry.port,
+      'protocol': 'socks',
+      'settings': {'auth': 'noauth', 'udp': true},
+    });
+    final outbound =
+        (jsonDecode(jsonEncode(entry.server.config)) as Map)
+            .cast<String, dynamic>()
+          ..['tag'] = outTag;
+    outbounds.add(outbound);
+    rules.add({
+      'type': 'field',
+      'inboundTag': [inTag],
+      'outboundTag': outTag,
+    });
+  }
+  return {
+    'log': {'loglevel': 'error'},
+    'inbounds': inbounds,
+    'outbounds': outbounds,
+    'routing': {'rules': rules},
+  };
+}
+
 const kDefaultProbeUrl = 'http://cp.cloudflare.com/generate_204';
 
 typedef _ParsedProbeUrl = ({
@@ -412,6 +450,138 @@ class LatencyTester {
     } finally {
       if (process != null) await _stop(process);
       await directory.delete(recursive: true);
+    }
+  }
+
+  /// Probes a batch of single-outbound [ServerKind.link] servers using a single
+  /// shared Xray process. Falls back to individual [probe] calls if the shared
+  /// process fails to start (e.g. one malformed outbound in the batch).
+  Future<void> probeBatch(
+    List<Server> servers,
+    AppPaths paths, {
+    required void Function(Server server, int? ms, Object? error) onResult,
+    void Function(Server server)? onStart,
+    int concurrency = 4,
+  }) async {
+    if (_closed || servers.isEmpty) return;
+    if (servers.length == 1) {
+      final server = servers.first;
+      onStart?.call(server);
+      try {
+        final ms = await probe(server, paths);
+        onResult(server, ms, null);
+      } catch (e) {
+        onResult(server, null, e);
+      }
+      return;
+    }
+
+    // Reserve distinct loopback ports for all servers in this batch.
+    final sockets = <ServerSocket>[];
+    final entries = <({Server server, int port})>[];
+    try {
+      for (final s in servers) {
+        final sock = await ServerSocket.bind('127.0.0.1', 0);
+        sockets.add(sock);
+        entries.add((server: s, port: sock.port));
+      }
+    } finally {
+      for (final sock in sockets) {
+        await sock.close();
+      }
+    }
+    if (_closed) return;
+
+    await paths.runDir.create(recursive: true);
+    final directory = await paths.runDir.createTemp('ping-batch-');
+    Process? process;
+    var started = false;
+    try {
+      final config = File('${directory.path}/config.json');
+      await config.writeAsString(jsonEncode(buildBatchPingConfig(entries)));
+      if (!Platform.isWindows) await Process.run('chmod', ['600', config.path]);
+      if (_closed) return;
+      final p = await Process.start(
+        paths.xrayBinary,
+        ['run', '-c', config.path],
+        environment: {'XRAY_LOCATION_ASSET': paths.coreDir.path},
+        workingDirectory: paths.coreDir.path,
+      );
+      process = p;
+      _processes.add(p);
+      p.stdout.drain<void>();
+      p.stderr.drain<void>();
+      var exited = false;
+      unawaited(p.exitCode.then((_) => exited = true));
+      final readyPort = entries.first.port;
+      final deadline = DateTime.now().add(timeout);
+      while (!_closed && !exited && DateTime.now().isBefore(deadline)) {
+        try {
+          final socket = await Socket.connect(
+            '127.0.0.1',
+            readyPort,
+            timeout: const Duration(milliseconds: 400),
+          );
+          socket.destroy();
+          started = true;
+          break;
+        } on SocketException {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      }
+      if (started && !_closed && !exited) {
+        await runPool<void>([
+          for (final entry in entries)
+            () async {
+              if (_closed) return;
+              onStart?.call(entry.server);
+              int? best;
+              Object? lastError;
+              for (var attempt = 0; attempt < attempts && !_closed; attempt++) {
+                try {
+                  final ms = await socksPing(
+                    entry.port,
+                    timeout: timeout,
+                    url: url,
+                  );
+                  if (best == null || ms < best) best = ms;
+                } catch (e) {
+                  lastError = e;
+                }
+              }
+              if (!_closed) {
+                onResult(
+                  entry.server,
+                  best,
+                  best == null
+                      ? (lastError ?? StateError('No reply through proxy'))
+                      : null,
+                );
+              }
+            },
+        ], concurrency: concurrency);
+      }
+    } finally {
+      if (process != null) await _stop(process);
+      await directory.delete(recursive: true);
+    }
+
+    // If the batch process failed to boot (e.g. a broken outbound), fall back
+    // to isolated per-server probes so healthy configs still get measured.
+    if (!started && !_closed) {
+      await runPool<void>([
+        for (final server in servers)
+          () async {
+            if (_closed) return;
+            onStart?.call(server);
+            try {
+              final ms = await probe(server, paths);
+              if (!_closed) onResult(server, ms, null);
+            } catch (e) {
+              if (!_closed) onResult(server, null, e);
+            }
+          },
+      ], concurrency: concurrency);
     }
   }
 }

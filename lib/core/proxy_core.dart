@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 
 import '../models/core_activity.dart';
 import '../models/log_entry.dart';
-import 'http.dart';
 import 'paths.dart';
 
 /// Bytes/second measured over the last sampling interval.
@@ -62,6 +61,7 @@ class XrayCore implements ProxyCore {
   final AppPaths paths;
 
   Process? _process;
+  HttpClient? _metricsClient;
   bool _stopping = false;
   Timer? _statsTimer;
   Timer? _balancerTimer;
@@ -232,6 +232,8 @@ class XrayCore implements ProxyCore {
           _process = null;
           _statsTimer?.cancel();
           _balancerTimer?.cancel();
+          _metricsClient?.close(force: true);
+          _metricsClient = null;
           _apiPort = null;
           _resetActivity();
           _activity.add(CoreActivity.idle);
@@ -276,6 +278,10 @@ class XrayCore implements ProxyCore {
 
     _lastUp = _lastDown = null;
     _lastAt = null;
+    _metricsClient?.close(force: true);
+    _metricsClient = HttpClient()
+      ..connectionTimeout = const Duration(milliseconds: 800)
+      ..idleTimeout = const Duration(seconds: 15);
     _emitActivityNow();
     _statsTimer?.cancel();
     _statsTimer = Timer.periodic(
@@ -285,13 +291,38 @@ class XrayCore implements ProxyCore {
     unawaited(_pollStats(metricsPort));
 
     _balancerTimer?.cancel();
-    if (useApi) {
+    if (useApi && _hasQueryableBalancers()) {
       unawaited(_pollBalancers());
       _balancerTimer = Timer.periodic(
-        const Duration(seconds: 3),
+        const Duration(seconds: 6),
         (_) => unawaited(_pollBalancers()),
       );
     }
+  }
+
+  static bool _supportsBalancerInfo(BalancerInfo b) {
+    final s = b.strategy.toLowerCase();
+    return s == 'leastping' ||
+        s == 'leastload' ||
+        (b.overrideTarget != null && b.overrideTarget!.isNotEmpty);
+  }
+
+  bool _hasQueryableBalancers() => _balancers.any(_supportsBalancerInfo);
+
+  Future<String> _fetchMetricsVars(int metricsPort) async {
+    final client = _metricsClient;
+    if (client == null) throw StateError('Metrics client closed');
+    final req = await client
+        .getUrl(Uri.parse('http://127.0.0.1:$metricsPort/debug/vars'))
+        .timeout(const Duration(milliseconds: 800));
+    final res = await req.close().timeout(const Duration(milliseconds: 800));
+    if (res.statusCode != 200) {
+      await res.drain<void>();
+      throw HttpException('HTTP ${res.statusCode}');
+    }
+    return await res.transform(utf8.decoder).join().timeout(
+      const Duration(milliseconds: 800),
+    );
   }
 
   String _shorten(String line) {
@@ -317,10 +348,7 @@ class XrayCore implements ProxyCore {
   Future<void> _pollStats(int metricsPort) async {
     if (_process == null) return;
     try {
-      final body = await httpGetString(
-        Uri.parse('http://127.0.0.1:$metricsPort/debug/vars'),
-        timeout: const Duration(milliseconds: 800),
-      );
+      final body = await _fetchMetricsVars(metricsPort);
       final decoded = jsonDecode(body);
       if (decoded is! Map) return;
       final vars = decoded.cast<String, dynamic>();
@@ -438,6 +466,10 @@ class XrayCore implements ProxyCore {
       var changed = false;
       for (final b in _balancers) {
         if (_process == null || _apiPort != port) return;
+        if (!_supportsBalancerInfo(b)) {
+          updated.add(b);
+          continue;
+        }
         try {
           final res = await Process.run(
             paths.xrayBinary,
@@ -504,6 +536,16 @@ class XrayCore implements ProxyCore {
           ? '$balancerTag returned to automatic selection'
           : '$balancerTag pinned to $targetTag',
     );
+    _balancers = [
+      for (final b in _balancers)
+        if (b.tag == balancerTag)
+          b.copyWith(
+            overrideTarget: targetTag,
+            clearOverride: targetTag == null || targetTag.isEmpty,
+          )
+        else
+          b,
+    ];
     await _pollBalancers();
     _emitActivityNow();
   }
@@ -960,6 +1002,8 @@ class XrayCore implements ProxyCore {
     _statsTimer?.cancel();
     _balancerTimer?.cancel();
     _activityDebounce?.cancel();
+    _metricsClient?.close(force: true);
+    _metricsClient = null;
     _apiPort = null;
     if (p == null) return;
     _stopping = true;
