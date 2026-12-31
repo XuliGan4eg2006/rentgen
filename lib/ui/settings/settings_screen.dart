@@ -1,10 +1,14 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/latency.dart';
+import '../../core/system_proxy.dart';
+import '../../models/server_sort.dart';
 import '../../state/app_controller.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import '../widgets/controls.dart';
+import '../widgets/routing_rules_dialog.dart';
 import '../widgets/toast.dart';
 import '../widgets/toolbar.dart';
 
@@ -69,14 +73,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _setMode(ConnectionMode m) {
+    s.update((s) => s.mode = m);
     if (m == ConnectionMode.tun) {
       showToast(
         context,
-        'TUN mode needs a privileged helper — not available yet',
+        'Native TUN uses macOS VPN extension (requires signed build — see docs/native-vpn.md)',
       );
-      return;
     }
-    s.update((s) => s.mode = m);
   }
 
   bool _inRange(String value, int min, int max) {
@@ -333,10 +336,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'Custom rules',
         description: s.customRuleCount == 0
             ? 'No custom rules'
-            : '${s.customRuleCount} rule${s.customRuleCount == 1 ? '' : 's'}',
+            : '${s.customRuleCount} active rule${s.customRuleCount == 1 ? '' : 's'}',
         SmallButton(
           label: 'Edit rules…',
-          onTap: () => showToast(context, 'Rule editor is coming soon'),
+          onTap: () => showRoutingRulesDialog(context, s),
+        ),
+      ),
+      _Row(
+        'Apply rules to JSON profiles',
+        description:
+            'Prepend custom rules, AdBlock and bypass preset into subscription JSON configs',
+        AppSwitch(
+          label: 'Apply rules to JSON profiles',
+          value: s.applyRoutingToJsonProfiles,
+          onChanged: (v) => s.update((s) => s.applyRoutingToJsonProfiles = v),
+        ),
+      ),
+      _Row(
+        'Sniffing route-only',
+        description:
+            'Match domains for routing without rewriting destination IPs',
+        AppSwitch(
+          label: 'Sniffing route-only',
+          value: s.sniffingRouteOnly,
+          onChanged: (v) => s.update((s) => s.sniffingRouteOnly = v),
         ),
       ),
     ]),
@@ -399,6 +422,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onChanged: (v) => s.update((s) => s.allowLan = v),
         ),
       ),
+      _Row(
+        'Shell proxy export',
+        description: 'Copy http_proxy / https_proxy / all_proxy for terminal tools',
+        SmallButton(
+          label: 'Copy export',
+          onTap: () {
+            final cmd = SystemProxy.shellExportCommand(
+              httpPort: s.httpPort,
+              socksPort: s.socksPort,
+            );
+            Clipboard.setData(ClipboardData(text: cmd));
+            showToast(context, 'Copied shell proxy export');
+          },
+        ),
+      ),
     ]),
     _Section('CORE', [
       _Row(
@@ -450,6 +488,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           label: 'Show in menu bar',
           value: s.showInMenuBar,
           onChanged: (v) => s.update((s) => s.showInMenuBar = v),
+        ),
+      ),
+      _Row(
+        'Default server sort',
+        description: 'Initial order in Servers and Home picker',
+        PopupSelect<ServerSort>(
+          values: ServerSort.values,
+          selected: s.defaultServerSort,
+          label: (sort) => sort.label,
+          onChanged: (sort) => s.update((s) => s.defaultServerSort = sort),
         ),
       ),
       _Row(

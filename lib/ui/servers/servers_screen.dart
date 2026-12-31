@@ -36,7 +36,8 @@ class _ServersScreenState extends State<ServersScreen> {
   /// 'all', 'fav', 'manual' or a subscription id.
   String _filter = 'all';
   String _query = '';
-  ServerSort _sort = ServerSort.original;
+  late ServerSort _lastDefault = widget.app.settings.defaultServerSort;
+  late ServerSort _sort = _lastDefault;
   String? _inspectedId;
 
   AppController get app => widget.app;
@@ -122,8 +123,13 @@ class _ServersScreenState extends State<ServersScreen> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: app,
+      listenable: Listenable.merge([app, app.settings]),
       builder: (context, _) {
+        final configured = app.settings.defaultServerSort;
+        if (configured != _lastDefault) {
+          _lastDefault = configured;
+          _sort = configured;
+        }
         if (!_filters.contains(_filter)) _filter = 'all';
         final rows = _sort.apply(app.servers.where(_matches));
         final inspected = _inspected;

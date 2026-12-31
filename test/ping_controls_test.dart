@@ -15,6 +15,7 @@ import 'package:rentgen/state/storage.dart';
 import 'package:rentgen/theme/tokens.dart';
 import 'package:rentgen/ui/home/bottom_row.dart';
 import 'package:rentgen/ui/home/server_menu.dart';
+import 'package:rentgen/ui/servers/servers_screen.dart';
 
 Server profile(String id, {int? ms, bool failed = false}) => Server(
   id: id,
@@ -170,6 +171,7 @@ void main() {
         s.pingConcurrency = 7;
         s.pingTimeoutSeconds = 12;
         s.pingAttempts = 3;
+        s.defaultServerSort = ServerSort.slowest;
       });
       final restored = SettingsStore();
       await restored.load();
@@ -178,8 +180,9 @@ void main() {
           restored.pingConcurrency,
           restored.pingTimeoutSeconds,
           restored.pingAttempts,
+          restored.defaultServerSort,
         ],
-        [7, 12, 3],
+        [7, 12, 3, ServerSort.slowest],
       );
       SharedPreferences.setMockInitialValues({
         'pingConcurrency': 0,
@@ -306,4 +309,72 @@ void main() {
       await root.delete(recursive: true);
     }
   }, skip: Platform.isWindows ? 'Uses a POSIX fake core' : false);
+
+  testWidgets(
+    'Servers screen uses defaultServerSort (latency fastest first by default)',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      late Directory root;
+      late AppController app;
+      await tester.runAsync(() async {
+        root = await Directory.systemTemp.createTemp('rentgen-default-sort-');
+        AppPaths.overrideForTests(root);
+        final paths = await AppPaths.get();
+        await Storage(paths.stateFile).flush(
+          StoredState(
+            selectedId: 'a',
+            servers: [
+              Server(
+                id: 'a',
+                name: 'Alpha',
+                kind: ServerKind.link,
+                config: {'protocol': 'vless'},
+                pingMs: 200,
+              ),
+              Server(
+                id: 'b',
+                name: 'Beta',
+                kind: ServerKind.link,
+                config: {'protocol': 'vless'},
+                pingMs: 40,
+              ),
+            ],
+          ),
+        );
+        app = AppController(
+          paths: paths,
+          logs: LogStore(persist: false),
+          enableSystemIntegration: false,
+        );
+        await app.init();
+      });
+
+      tester.view.physicalSize = const Size(1200, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      try {
+        expect(app.settings.defaultServerSort, ServerSort.fastest);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(),
+            home: Scaffold(body: ServersScreen(app: app)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(ServerSort.fastest.label), findsOneWidget);
+
+        app.settings.update((s) => s.defaultServerSort = ServerSort.original);
+        await tester.pumpAndSettle();
+        expect(find.text(ServerSort.original.label), findsOneWidget);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() async {
+          await app.shutdown();
+          app.dispose();
+          await root.delete(recursive: true);
+        });
+      }
+    },
+  );
 }

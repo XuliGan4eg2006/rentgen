@@ -26,9 +26,12 @@ class BottomRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, c) {
-        final speeds = SpeedsCard(
-          sample: app.traffic,
-          history: app.trafficHistory,
+        final speeds = ValueListenableBuilder<TrafficSample?>(
+          valueListenable: app.trafficNotifier,
+          builder: (context, _, _) => SpeedsCard(
+            sample: app.traffic,
+            history: app.trafficHistory,
+          ),
         );
         final picker = ServerPicker(app: app);
         final button = ConnectButton(app: app);
@@ -370,81 +373,95 @@ class ServerPicker extends StatefulWidget {
 class _ServerPickerState extends State<ServerPicker> {
   final _link = LayerLink();
   final _menu = OverlayPortalController();
-  ServerSort _sort = ServerSort.fastest;
+  late ServerSort _lastDefault = widget.app.settings.defaultServerSort;
+  late ServerSort _sort = _lastDefault;
 
   @override
   Widget build(BuildContext context) {
     final app = widget.app;
-    final Server s = app.selected!;
-    return CompositedTransformTarget(
-      link: _link,
-      child: OverlayPortal(
-        controller: _menu,
-        overlayChildBuilder: (context) => ServerMenu(
+    return ListenableBuilder(
+      listenable: app.settings,
+      builder: (context, _) {
+        final configured = app.settings.defaultServerSort;
+        if (configured != _lastDefault) {
+          _lastDefault = configured;
+          _sort = configured;
+        }
+        final Server s = app.selected!;
+        return CompositedTransformTarget(
           link: _link,
-          app: app,
-          anchorWidth: _anchorWidth(),
-          onClose: _menu.hide,
-          sort: _sort,
-          onSortChanged: (sort) => setState(() => _sort = sort),
-        ),
-        child: Semantics(
-          button: true,
-          label: 'Choose server',
-          child: Hoverable(
-            onTap: _menu.toggle,
-            builder: (context, hover, press) => Glass(
-              color: hover
-                  ? const Color(0xF01B2425)
-                  : AppColors.surfaceCardStrong,
-              borderColor: hover || _menu.isShowing
-                  ? AppColors.outlineStrong
-                  : AppColors.outline,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
-                children: [
-                  CountryAvatar(code: s.countryCode, size: 52),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          s.shortName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
-                          ),
+          child: OverlayPortal(
+            controller: _menu,
+            overlayChildBuilder: (context) => ServerMenu(
+              link: _link,
+              app: app,
+              anchorWidth: _anchorWidth(),
+              onClose: _menu.hide,
+              sort: _sort,
+              onSortChanged: (sort) => setState(() => _sort = sort),
+            ),
+            child: Semantics(
+              button: true,
+              label: 'Choose server',
+              child: Hoverable(
+                onTap: _menu.toggle,
+                builder: (context, hover, press) => Glass(
+                  color: hover
+                      ? const Color(0xF01B2425)
+                      : AppColors.surfaceCardStrong,
+                  borderColor: hover || _menu.isShowing
+                      ? AppColors.outlineStrong
+                      : AppColors.outline,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      CountryAvatar(code: s.countryCode, size: 52),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              s.shortName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            _MetaLine(s.stack),
+                            const SizedBox(height: 4),
+                            _ServerPlace(server: s),
+                            const SizedBox(height: 4),
+                            _ServerSource(server: s, name: app.sourceName(s)),
+                          ],
                         ),
-                        const SizedBox(height: 6),
-                        _MetaLine(s.stack),
-                        const SizedBox(height: 4),
-                        _ServerPlace(server: s),
-                        const SizedBox(height: 4),
-                        _ServerSource(server: s, name: app.sourceName(s)),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 14),
+                      PingChip(server: s, status: app.pingStatus(s.id)),
+                      const SizedBox(width: 14),
+                      AnimatedRotation(
+                        turns: _menu.isShowing ? 0.5 : 0,
+                        duration: const Duration(milliseconds: 200),
+                        child: const AppIcon(
+                          AppIcons.chevronDown,
+                          color: AppColors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 14),
-                  PingChip(server: s, status: app.pingStatus(s.id)),
-                  const SizedBox(width: 14),
-                  AnimatedRotation(
-                    turns: _menu.isShowing ? 0.5 : 0,
-                    duration: const Duration(milliseconds: 200),
-                    child: const AppIcon(
-                      AppIcons.chevronDown,
-                      color: AppColors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
