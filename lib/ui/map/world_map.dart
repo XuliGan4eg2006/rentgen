@@ -26,6 +26,9 @@ final Float32List _landCells = () {
   return Float32List.fromList(out);
 }();
 
+/// Reusable scratch buffer for projecting land dots without per-frame allocation.
+final Float32List _projectedLandScratch = Float32List(_landCells.length);
+
 /// Where the map looks: geographic centre + zoom (1 = design scale).
 @immutable
 class _Camera {
@@ -52,7 +55,11 @@ class _Camera {
     var zoom = 1.0;
     if (dLon > 0) zoom = math.min(zoom, (0.55 * _artW) / (dLon * _degPx));
     if (dLat > 0) zoom = math.min(zoom, (0.30 * _artH) / (dLat * _degPx));
-    return _Camera((a.lat + b.lat) / 2, (a.lon + b.lon) / 2, zoom.clamp(0.3, 1.0));
+    return _Camera(
+      (a.lat + b.lat) / 2,
+      (a.lon + b.lon) / 2,
+      zoom.clamp(0.3, 1.0),
+    );
   }
 }
 
@@ -63,13 +70,75 @@ const _focusX = 522.0, _focusY = 322.0;
 /// The selected server as shown on the map.
 @immutable
 class MapTarget {
-  const MapTarget({required this.id, required this.position, required this.label});
+  const MapTarget({
+    required this.id,
+    required this.position,
+    required this.label,
+  });
   final String id;
   final GeoPoint position;
   final String label;
+
+  @override
+  bool operator ==(Object other) =>
+      other is MapTarget &&
+      other.id == id &&
+      other.label == label &&
+      other.position.lat == position.lat &&
+      other.position.lon == position.lon;
+
+  @override
+  int get hashCode => Object.hash(id, label, position.lat, position.lon);
+}
+
+bool _samePoint(GeoPoint? a, GeoPoint? b) =>
+    (a == null && b == null) ||
+    (a != null && b != null && a.lat == b.lat && a.lon == b.lon);
+
+bool _samePointList(List<GeoPoint> a, List<GeoPoint> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i].lat != b[i].lat || a[i].lon != b[i].lon) return false;
+  }
+  return true;
+}
+
+/// Shared projection math used by both static and animated map layers.
+class _MapProjection {
+  _MapProjection(Size size, _Camera cam)
+    : k = math.max(size.width / _artW, size.height / _artH),
+      cam = cam {
+    ox = (size.width - _artW * k) / 2;
+    oy = (size.height - _artH * k) / 2;
+    s = _degPx * k * cam.zoom;
+    fx = ox + _focusX * k;
+    fy = oy + _focusY * k;
+  }
+
+  final double k;
+  final _Camera cam;
+  late final double ox, oy, s, fx, fy;
+
+  Offset project(double lat, double lon) =>
+      Offset(fx + (lon - cam.lon) * s, fy - (lat - cam.lat) * s);
+
+  Path routePath(Offset pUser, Offset pServer) {
+    final mid = Offset((pUser.dx + pServer.dx) / 2, (pUser.dy + pServer.dy) / 2);
+    final dist = (pServer - pUser).distance;
+    final lift = (dist * 0.35).clamp(46.0, 80.0);
+    final control = Offset(mid.dx, math.min(pUser.dy, pServer.dy) - lift);
+    return Path()
+      ..moveTo(pUser.dx, pUser.dy)
+      ..quadraticBezierTo(control.dx, control.dy, pServer.dx, pServer.dy);
+  }
 }
 
 /// Dotted world map with the route from the user to the selected server.
+///
+/// Split into a static base layer (land dots, pins, glow, labels) that only
+/// repaints on camera/connection changes, and a lightweight overlay layer for
+/// the continuous marching route dashes and connecting pulse.
 class WorldMap extends StatefulWidget {
   const WorldMap({
     super.key,
@@ -95,7 +164,8 @@ class WorldMap extends StatefulWidget {
   State<WorldMap> createState() => _WorldMapState();
 }
 
-class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
+class _WorldMapState extends State<WorldMap>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _conn = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 650),
@@ -113,17 +183,25 @@ class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
   );
 
   late _Camera _from = _target, _to = _target;
+  bool _appVisible = true;
 
   _Camera get _target => _Camera.frame(widget.user, widget.target?.position);
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _syncFlow();
   }
 
-  bool _samePoint(GeoPoint? a, GeoPoint? b) =>
-      (a == null && b == null) || (a != null && b != null && a.lat == b.lat && a.lon == b.lon);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final visible = state == AppLifecycleState.resumed;
+    if (visible != _appVisible) {
+      _appVisible = visible;
+      _syncFlow();
+    }
+  }
 
   @override
   void didUpdateWidget(WorldMap old) {
@@ -131,8 +209,13 @@ class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
     if (widget.connected != old.connected) {
       widget.connected ? _conn.forward() : _conn.reverse();
     }
-    if (!_samePoint(widget.target?.position, old.target?.position) || !_samePoint(widget.user, old.user)) {
-      _from = _Camera.lerp(_from, _to, Curves.easeInOutCubic.transform(_pan.value));
+    if (!_samePoint(widget.target?.position, old.target?.position) ||
+        !_samePoint(widget.user, old.user)) {
+      _from = _Camera.lerp(
+        _from,
+        _to,
+        Curves.easeInOutCubic.transform(_pan.value),
+      );
       _to = _target;
       _pan.forward(from: 0);
     }
@@ -140,7 +223,7 @@ class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
   }
 
   void _syncFlow() {
-    final animate = widget.connected || widget.connecting;
+    final animate = _appVisible && (widget.connected || widget.connecting);
     if (animate && !_flow.isAnimating) {
       _flow.repeat();
     } else if (!animate && _flow.isAnimating) {
@@ -150,41 +233,63 @@ class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _conn.dispose();
     _pan.dispose();
     _flow.dispose();
     super.dispose();
   }
 
+  _Camera _currentCamera() =>
+      _Camera.lerp(_from, _to, Curves.easeInOutCubic.transform(_pan.value));
+  double _currentConn() => Curves.easeInOut.transform(_conn.value);
+
   @override
   Widget build(BuildContext context) {
     return IgnorePointer(
-      child: RepaintBoundary(
-        child: CustomPaint(
-          size: Size.infinite,
-          painter: _MapPainter(
-            repaint: Listenable.merge([_conn, _pan, _flow]),
-            camera: () => _Camera.lerp(_from, _to, Curves.easeInOutCubic.transform(_pan.value)),
-            conn: () => Curves.easeInOut.transform(_conn.value),
-            flow: () => _flow.value,
-            connecting: widget.connecting,
-            user: widget.user,
-            target: widget.target,
-            others: widget.others,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          RepaintBoundary(
+            child: CustomPaint(
+              size: Size.infinite,
+              painter: _StaticMapPainter(
+                repaint: Listenable.merge([_conn, _pan]),
+                camera: _currentCamera,
+                conn: _currentConn,
+                user: widget.user,
+                target: widget.target,
+                others: widget.others,
+              ),
+            ),
           ),
-        ),
+          RepaintBoundary(
+            child: CustomPaint(
+              size: Size.infinite,
+              painter: _FlowOverlayPainter(
+                repaint: Listenable.merge([_conn, _pan, _flow]),
+                camera: _currentCamera,
+                conn: _currentConn,
+                flow: () => _flow.value,
+                connecting: widget.connecting,
+                user: widget.user,
+                target: widget.target,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _MapPainter extends CustomPainter {
-  _MapPainter({
+/// Heavy static/camera layer: land dots, glow, route halo, pins, and labels.
+/// Never repaints on the continuous `_flow` ticker.
+class _StaticMapPainter extends CustomPainter {
+  _StaticMapPainter({
     required Listenable repaint,
     required this.camera,
     required this.conn,
-    required this.flow,
-    required this.connecting,
     required this.user,
     required this.target,
     required this.others,
@@ -192,8 +297,6 @@ class _MapPainter extends CustomPainter {
 
   final _Camera Function() camera;
   final double Function() conn;
-  final double Function() flow;
-  final bool connecting;
   final GeoPoint? user;
   final MapTarget? target;
   final List<GeoPoint> others;
@@ -204,25 +307,19 @@ class _MapPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final cam = camera();
     final t = conn();
+    final proj = _MapProjection(size, cam);
 
-    // "slice" fit of the design artboard into the widget.
-    final k = math.max(size.width / _artW, size.height / _artH);
-    final ox = (size.width - _artW * k) / 2;
-    final oy = (size.height - _artH * k) / 2;
-    final s = _degPx * k * cam.zoom;
-    final fx = ox + _focusX * k, fy = oy + _focusY * k;
-
-    Offset project(double lat, double lon) => Offset(fx + (lon - cam.lon) * s, fy - (lat - cam.lat) * s);
-
-    final pUser = user == null ? null : project(user!.lat, user!.lon);
-    final pServer = target == null ? null : project(target!.position.lat, target!.position.lon);
+    final pUser = user == null ? null : proj.project(user!.lat, user!.lon);
+    final pServer = target == null
+        ? null
+        : proj.project(target!.position.lat, target!.position.lon);
     final mid = pUser != null && pServer != null
         ? Offset((pUser.dx + pServer.dx) / 2, (pUser.dy + pServer.dy) / 2)
         : (pServer ?? pUser);
 
     // 1. Radial glow between user and server.
     if (t > 0 && mid != null) {
-      final r = 320 * k;
+      final r = 320 * proj.k;
       canvas.drawCircle(
         mid,
         r,
@@ -237,14 +334,19 @@ class _MapPainter extends CustomPainter {
     // 2. Land dots, faded out towards the bottom.
     final bounds = Offset.zero & size;
     canvas.saveLayer(bounds, Paint());
-    final dot = 4.2 * k * cam.zoom;
-    final pts = Float32List(_landCells.length);
+    final dot = 4.2 * proj.k * cam.zoom;
+    final pts = _projectedLandScratch;
     var n = 0;
     final pad = dot;
     for (var i = 0; i < _landCells.length; i += 2) {
-      final x = fx + (_landCells[i + 1] - cam.lon) * s;
-      final y = fy - (_landCells[i] - cam.lat) * s;
-      if (x < -pad || y < -pad || x > size.width + pad || y > size.height + pad) continue;
+      final x = proj.fx + (_landCells[i + 1] - cam.lon) * proj.s;
+      final y = proj.fy - (_landCells[i] - cam.lat) * proj.s;
+      if (x < -pad ||
+          y < -pad ||
+          x > size.width + pad ||
+          y > size.height + pad) {
+        continue;
+      }
       pts[n++] = x;
       pts[n++] = y;
     }
@@ -252,11 +354,16 @@ class _MapPainter extends CustomPainter {
       ui.PointMode.points,
       Float32List.sublistView(pts, 0, n),
       Paint()
-        ..color = Color.lerp(AppColors.mapDotDisconnected, AppColors.mapDotConnected, t)!
+        ..color = Color.lerp(
+          AppColors.mapDotDisconnected,
+          AppColors.mapDotConnected,
+          t,
+        )!
         ..strokeWidth = dot
         ..strokeCap = StrokeCap.round,
     );
-    final fadeTop = oy + 0.62 * _artH * k, fadeBottom = oy + 0.86 * _artH * k;
+    final fadeTop = proj.oy + 0.62 * _artH * proj.k;
+    final fadeBottom = proj.oy + 0.86 * _artH * proj.k;
     canvas.drawRect(
       bounds,
       Paint()
@@ -276,20 +383,18 @@ class _MapPainter extends CustomPainter {
       ..strokeWidth = 1.5
       ..color = AppColors.otherServerPin;
     for (final o in others) {
-      final p = project(o.lat, o.lon);
+      final p = proj.project(o.lat, o.lon);
       if (pServer != null && (p - pServer).distance < 6) continue;
       canvas.drawCircle(p, 4, hollowFill);
       canvas.drawCircle(p, 4, hollowStroke);
     }
 
-    // 4. Route arc, drawn in with the connection progress.
-    if (pUser != null && pServer != null && mid != null && t > 0 && (pServer - pUser).distance > 2) {
-      final dist = (pServer - pUser).distance;
-      final lift = (dist * 0.35).clamp(46.0, 80.0);
-      final control = Offset(mid.dx, math.min(pUser.dy, pServer.dy) - lift);
-      final route = Path()
-        ..moveTo(pUser.dx, pUser.dy)
-        ..quadraticBezierTo(control.dx, control.dy, pServer.dx, pServer.dy);
+    // 4. Static glowing route arc halo.
+    if (pUser != null &&
+        pServer != null &&
+        t > 0 &&
+        (pServer - pUser).distance > 2) {
+      final route = proj.routePath(pUser, pServer);
       final metric = route.computeMetrics().first;
       final drawn = metric.length * t;
       canvas.drawPath(
@@ -300,19 +405,6 @@ class _MapPainter extends CustomPainter {
           ..color = AppColors.primary.withValues(alpha: 0.7 * t)
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
       );
-      final dash = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
-        ..strokeCap = StrokeCap.round
-        ..color = AppColors.onPrimaryContainer.withValues(alpha: t);
-      const on = 6.0, period = 12.0;
-      // Dashes march from the user towards the server.
-      var d = -period + flow() * period;
-      while (d < drawn) {
-        final a = math.max(0.0, d), b = math.min(drawn, d + on);
-        if (b > a) canvas.drawPath(metric.extractPath(a, b), dash);
-        d += period;
-      }
     }
 
     // 5. Server pin.
@@ -326,21 +418,15 @@ class _MapPainter extends CustomPainter {
             ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
         );
       }
-      if (connecting) {
-        final ph = flow() * 2 % 1;
-        canvas.drawCircle(
-          pServer,
-          8 + 22 * ph,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.5
-            ..color = AppColors.primary.withValues(alpha: 0.7 * (1 - ph)),
-        );
-      }
       canvas.drawCircle(
         pServer,
         7.5,
-        Paint()..color = Color.lerp(AppColors.disabledPin, AppColors.onPrimaryContainer, t)!,
+        Paint()
+          ..color = Color.lerp(
+            AppColors.disabledPin,
+            AppColors.onPrimaryContainer,
+            t,
+          )!,
       );
       canvas.drawCircle(
         pServer,
@@ -366,12 +452,31 @@ class _MapPainter extends CustomPainter {
     }
 
     // 7. Labels, each on the side facing away from the other pin.
-    final serverOnLeft = pServer != null && pUser != null && pServer.dx <= pUser.dx;
-    if (pUser != null) _label(canvas, 'You', AppColors.onSurfaceVariant, pUser, 13, !serverOnLeft);
-    if (pServer != null) _label(canvas, target!.label, AppColors.onSurface, pServer, 15, serverOnLeft);
+    final serverOnLeft =
+        pServer != null && pUser != null && pServer.dx <= pUser.dx;
+    if (pUser != null) {
+      _label(
+        canvas,
+        'You',
+        AppColors.onSurfaceVariant,
+        pUser,
+        13,
+        !serverOnLeft,
+      );
+    }
+    if (pServer != null) {
+      _label(canvas, target!.label, AppColors.onSurface, pServer, 15, serverOnLeft);
+    }
   }
 
-  void _label(Canvas canvas, String text, Color color, Offset at, double gap, bool toLeft) {
+  void _label(
+    Canvas canvas,
+    String text,
+    Color color,
+    Offset at,
+    double gap,
+    bool toLeft,
+  ) {
     final key = '$text|${color.toARGB32()}';
     if (_labelCache.length > 200) _labelCache.clear();
     final tp = _labelCache.putIfAbsent(
@@ -379,7 +484,11 @@ class _MapPainter extends CustomPainter {
       () => TextPainter(
         text: TextSpan(
           text: text,
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: color),
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: color,
+          ),
         ),
         textDirection: TextDirection.ltr,
       )..layout(),
@@ -389,6 +498,79 @@ class _MapPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_MapPainter old) =>
-      old.target != target || old.user != user || old.others != others || old.connecting != connecting;
+  bool shouldRepaint(_StaticMapPainter old) =>
+      old.target != target ||
+      !_samePoint(old.user, user) ||
+      !_samePointList(old.others, others);
+}
+
+/// Lightweight animated layer: only marching route dashes and connecting ring.
+class _FlowOverlayPainter extends CustomPainter {
+  _FlowOverlayPainter({
+    required Listenable repaint,
+    required this.camera,
+    required this.conn,
+    required this.flow,
+    required this.connecting,
+    required this.user,
+    required this.target,
+  }) : super(repaint: repaint);
+
+  final _Camera Function() camera;
+  final double Function() conn;
+  final double Function() flow;
+  final bool connecting;
+  final GeoPoint? user;
+  final MapTarget? target;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = conn();
+    if (t <= 0 && !connecting) return;
+    final cam = camera();
+    final proj = _MapProjection(size, cam);
+    final pUser = user == null ? null : proj.project(user!.lat, user!.lon);
+    final pServer = target == null
+        ? null
+        : proj.project(target!.position.lat, target!.position.lon);
+
+    if (pUser != null &&
+        pServer != null &&
+        t > 0 &&
+        (pServer - pUser).distance > 2) {
+      final route = proj.routePath(pUser, pServer);
+      final metric = route.computeMetrics().first;
+      final drawn = metric.length * t;
+      final dash = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeCap = StrokeCap.round
+        ..color = AppColors.onPrimaryContainer.withValues(alpha: t);
+      const on = 6.0, period = 12.0;
+      var d = -period + flow() * period;
+      while (d < drawn) {
+        final a = math.max(0.0, d), b = math.min(drawn, d + on);
+        if (b > a) canvas.drawPath(metric.extractPath(a, b), dash);
+        d += period;
+      }
+    }
+
+    if (connecting && pServer != null) {
+      final ph = flow() * 2 % 1;
+      canvas.drawCircle(
+        pServer,
+        8 + 22 * ph,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = AppColors.primary.withValues(alpha: 0.7 * (1 - ph)),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_FlowOverlayPainter old) =>
+      old.target != target ||
+      !_samePoint(old.user, user) ||
+      old.connecting != connecting;
 }
