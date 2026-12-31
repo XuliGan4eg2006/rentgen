@@ -17,6 +17,7 @@ import '../core/proxy_core.dart';
 import '../core/subscription_parser.dart';
 import '../core/system_proxy.dart';
 import '../core/watchdog.dart';
+import '../models/core_activity.dart';
 import '../models/log_entry.dart';
 import '../models/server.dart';
 import 'log_store.dart';
@@ -40,9 +41,11 @@ class AppController extends ChangeNotifier {
     LogStore? logs,
     this.paths,
     this.enableSystemIntegration = true,
+    Future<IpGeo?> Function({int? proxyPort})? lookupExit,
   }) : settings = settings ?? SettingsStore(),
        logs = logs ?? LogStore(),
        _core = core ?? XrayCore(paths!),
+       _lookupExitFn = lookupExit,
        installer = paths == null ? null : CoreInstaller(paths),
        _storage = Storage(paths?.stateFile) {
     watchdog = ConnectionWatchdog(
@@ -66,6 +69,7 @@ class AppController extends ChangeNotifier {
   final bool enableSystemIntegration;
 
   final ProxyCore _core;
+  final Future<IpGeo?> Function({int? proxyPort})? _lookupExitFn;
   final CoreInstaller? installer;
   final Storage _storage;
   TrayBridge? _tray;
@@ -99,6 +103,14 @@ class AppController extends ChangeNotifier {
             _trafficHistory.removeAt(0);
           }
           _trafficHistory.add(s);
+          notifyListeners();
+        }),
+      )
+      ..add(
+        _core.activity.listen((a) {
+          if (_status == ConnectionStatus.disconnected && a.running) return;
+          _coreActivity = a;
+          _maybeRefreshExitOnSwitch(a);
           notifyListeners();
         }),
       )
@@ -216,6 +228,12 @@ class AppController extends ChangeNotifier {
   TrafficSample? _traffic;
   TrafficSample? get traffic => isConnected ? _traffic : null;
 
+  CoreActivity _coreActivity = CoreActivity.idle;
+
+  /// Live snapshot of what Xray-core is doing right now (balancers,
+  /// observatory probes, per-outbound traffic, recent routes).
+  CoreActivity get coreActivity => _coreActivity;
+
   /// How many one-second samples [trafficHistory] keeps (one minute).
   static const trafficHistoryLength = 60;
   final List<TrafficSample> _trafficHistory = [];
@@ -241,9 +259,28 @@ class AppController extends ChangeNotifier {
 
   Timer? _clock;
   int _crashRetries = 0;
+  String? _lastExitOutbound;
+  DateTime? _lastExitLookupAt;
 
   int get _metricsPort =>
       settings.httpPort + 2 <= 65535 ? settings.httpPort + 2 : 10812;
+
+  int get _apiPort => _metricsPort + 1 <= 65535 ? _metricsPort + 1 : 10813;
+
+  Future<void> overrideBalancer(String balancerTag, String? targetTag) async {
+    if (!isConnected) return;
+    try {
+      await _core.overrideBalancer(balancerTag, targetTag);
+      _say(
+        targetTag == null || targetTag.isEmpty
+            ? '$balancerTag set to automatic'
+            : '$balancerTag pinned to ${CoreActivity.compactTag(targetTag)}',
+      );
+    } catch (e) {
+      logs.log(LogLevel.error, 'balancer', 'override failed: $e');
+      _say('Could not switch node: $e');
+    }
+  }
 
   // ---------------------------------------------------------- connection
 
@@ -284,6 +321,7 @@ class AppController extends ChangeNotifier {
         BuildOptions(
           settings: settings,
           metricsPort: _metricsPort,
+          apiPort: _apiPort,
           hasGeoip: installer?.hasGeoip ?? false,
           hasGeosite: installer?.hasGeosite ?? false,
           localCountry: userGeo?.countryCode,
@@ -298,6 +336,7 @@ class AppController extends ChangeNotifier {
         config,
         readyPort: settings.socksPort,
         metricsPort: _metricsPort,
+        apiPort: _apiPort,
       );
 
       if (enableSystemIntegration &&
@@ -339,8 +378,35 @@ class AppController extends ChangeNotifier {
     _syncTray();
   }
 
+  void _maybeRefreshExitOnSwitch(CoreActivity a) {
+    if (!isConnected || !a.running || !a.hasBalancers) return;
+    final next = a.activeOutbound;
+    if (next == null) return;
+    final prev = _lastExitOutbound;
+    _lastExitOutbound = next;
+    if (prev == null || prev == next) return;
+
+    logs.log(
+      LogLevel.info,
+      'balancer',
+      'active outbound changed: ${CoreActivity.compactTag(prev)} → ${CoreActivity.compactTag(next)}',
+    );
+    if (!enableSystemIntegration && _lookupExitFn == null) return;
+    final serverId = selected?.id;
+    if (serverId == null) return;
+    final now = DateTime.now();
+    if (_lastExitLookupAt != null &&
+        now.difference(_lastExitLookupAt!) < const Duration(seconds: 5)) {
+      return;
+    }
+    unawaited(_lookupExit(serverId));
+  }
+
   Future<void> _lookupExit(String serverId) async {
-    final g = await lookupIpGeo(proxyPort: settings.httpPort);
+    _lastExitLookupAt = DateTime.now();
+    final g = await (_lookupExitFn ?? lookupIpGeo)(
+      proxyPort: settings.httpPort,
+    );
     if (!isConnected || selected?.id != serverId) return;
     if (g == null) {
       logs.log(LogLevel.warning, 'geo', 'could not determine the exit IP');
@@ -387,6 +453,9 @@ class AppController extends ChangeNotifier {
     _connectedAt = null;
     _traffic = null;
     _trafficHistory.clear();
+    _coreActivity = CoreActivity.idle;
+    _lastExitOutbound = null;
+    _lastExitLookupAt = null;
     exitIp = null;
   }
 

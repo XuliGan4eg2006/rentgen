@@ -30,6 +30,7 @@ class BuildOptions {
   const BuildOptions({
     required this.settings,
     required this.metricsPort,
+    this.apiPort,
     this.hasGeoip = false,
     this.hasGeosite = false,
     this.localCountry,
@@ -37,6 +38,10 @@ class BuildOptions {
 
   final SettingsStore settings;
   final int metricsPort;
+
+  /// Optional local gRPC API port; enabled when the config defines balancers
+  /// so the app can query `RoutingService.GetBalancerInfo` / override targets.
+  final int? apiPort;
   final bool hasGeoip;
   final bool hasGeosite;
 
@@ -102,6 +107,14 @@ void _applyAppSections(Map<String, dynamic> c, BuildOptions o) {
   policy['system'] = system;
   c['policy'] = policy;
   c['metrics'] = {'tag': 'metrics', 'listen': '127.0.0.1:${o.metricsPort}'};
+  final balancers = ((c['routing'] as Map?)?['balancers'] as List?) ?? const [];
+  if (o.apiPort != null && balancers.isNotEmpty) {
+    c['api'] = {
+      'tag': 'api',
+      'listen': '127.0.0.1:${o.apiPort}',
+      'services': ['RoutingService'],
+    };
+  }
 }
 
 /// Produces the config passed to `xray run`.

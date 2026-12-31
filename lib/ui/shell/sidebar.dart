@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/watchdog.dart';
+import '../../models/core_activity.dart';
 import '../../theme/tokens.dart';
 import '../widgets/app_icon.dart';
 import '../../state/app_controller.dart';
 import '../widgets/controls.dart';
 import '../widgets/glass.dart';
+import 'core_activity_dialog.dart';
 import 'window_chrome.dart';
 
 enum AppSection {
@@ -65,12 +67,42 @@ class Sidebar extends StatelessWidget {
             ),
             const SizedBox(height: 2),
           ],
-          const Expanded(child: WindowDragArea(child: SizedBox.expand())),
-          // The connection block and the watchdog stay on every page, so the
-          // tunnel is visible from wherever you are.
-          _StatusCard(key: const Key('sidebar-status'), app: app),
-          const SizedBox(height: 8),
-          _WatchdogCard(key: const Key('sidebar-watchdog'), app: app),
+          Expanded(
+            child: Stack(
+              children: [
+                const Positioned.fill(
+                  child: WindowDragArea(child: SizedBox.expand()),
+                ),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // The connection block, watchdog and core activity stay
+                        // on every page, so Xray's live state is always visible.
+                        _StatusCard(
+                          key: const Key('sidebar-status'),
+                          app: app,
+                        ),
+                        const SizedBox(height: 8),
+                        _WatchdogCard(
+                          key: const Key('sidebar-watchdog'),
+                          app: app,
+                        ),
+                        const SizedBox(height: 8),
+                        _CoreActivityCard(
+                          key: const Key('sidebar-core'),
+                          app: app,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -130,15 +162,16 @@ class _NavItem extends StatelessWidget {
 
 /// The bordered card used at the bottom of the sidebar.
 class _SidebarCard extends StatelessWidget {
-  const _SidebarCard({required this.child});
+  const _SidebarCard({required this.child, this.borderColor});
   final Widget child;
+  final Color? borderColor;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        border: Border.all(color: AppColors.sidebarBorder),
+        border: Border.all(color: borderColor ?? AppColors.sidebarBorder),
         borderRadius: BorderRadius.circular(12),
       ),
       child: child,
@@ -348,4 +381,216 @@ class _WatchdogCard extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Live Xray-core transparency card right under the watchdog: shows what the
+/// core is doing right now (observatory probing, chosen balancer server, alive
+/// node count, next probe countdown, or active outbound & route count).
+class _CoreActivityCard extends StatelessWidget {
+  const _CoreActivityCard({super.key, required this.app});
+  final AppController app;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = app.status;
+    if (status == ConnectionStatus.disconnected ||
+        status == ConnectionStatus.disconnecting) {
+      return _SidebarCard(
+        child: _WatchdogCard._heading('Xray Core · Idle', AppColors.label),
+      );
+    }
+    if (status == ConnectionStatus.connecting) {
+      return _SidebarCard(
+        child: _WatchdogCard._heading(
+          'Xray Core · Starting',
+          AppColors2.warning,
+          dot: AppColors2.warning,
+        ),
+      );
+    }
+
+    final a = app.coreActivity;
+    final state = a.probeState;
+    final dotColor = switch (state) {
+      CoreProbeState.probing || CoreProbeState.degraded => AppColors2.warning,
+      CoreProbeState.error => AppColors2.error,
+      CoreProbeState.ready || CoreProbeState.none => AppColors.primary,
+    };
+    final heading = switch (state) {
+      CoreProbeState.probing => 'Xray Core · Probing',
+      CoreProbeState.degraded => 'Xray Core · Fallback',
+      CoreProbeState.error => 'Xray Core · All down',
+      CoreProbeState.ready || CoreProbeState.none => 'Xray Core',
+    };
+    final isBalancerOrObs = a.hasBalancers || a.hasObservatory;
+    final nextProbe = a.nextProbeLabel(DateTime.now());
+    final activeTag = a.activeOutbound;
+    final activeShort = activeTag == null
+        ? null
+        : CoreActivity.compactTag(activeTag);
+    final delay = a.activeDelayMs;
+
+    Widget row(String label, String value, Color color, {String? tooltip}) {
+      final valueWidget = Text(
+        value,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        textAlign: TextAlign.right,
+        style: TextStyle(fontSize: 12, color: color, fontFeatures: kTabular),
+      );
+      return Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Row(
+          children: [
+            Text(
+              label,
+              style: const TextStyle(fontSize: 12, color: AppColors.label),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: tooltip != null && tooltip != value
+                    ? Tooltip(message: tooltip, child: valueWidget)
+                    : valueWidget,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Tooltip(
+      message: 'Click to inspect Xray core outbounds and routes',
+      waitDuration: const Duration(milliseconds: 700),
+      child: Hoverable(
+        onTap: () => showCoreActivityDialog(context, app),
+        builder: (context, hover, _) => _SidebarCard(
+          borderColor: hover ? AppColors.outlineStrong : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: _WatchdogCard._heading(
+                      heading,
+                      dotColor,
+                      dot: dotColor,
+                    ),
+                  ),
+                  if (a.recentErrors.isNotEmpty) ...[
+                    const SizedBox(width: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color:
+                            (a.recentErrors.any((e) => e.isError)
+                                    ? AppColors2.error
+                                    : AppColors2.warning)
+                                .withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        '${a.recentErrors.length}',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: a.recentErrors.any((e) => e.isError)
+                              ? AppColors2.error
+                              : AppColors2.warning,
+                          fontFeatures: kTabular,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 4),
+                  AppIcon(
+                    AppIcons.more,
+                    size: 14,
+                    color: hover
+                        ? AppColors.onSurface
+                        : AppColors.sectionLabel,
+                  ),
+                ],
+              ),
+              if (isBalancerOrObs) ...[
+                row(
+                  a.hasManualOverride ? 'Pinned' : 'Server',
+                  activeShort ??
+                      (state == CoreProbeState.probing ? 'probing…' : '—'),
+                  a.usingFallback || a.hasManualOverride
+                      ? AppColors2.warning
+                      : activeShort != null
+                      ? AppColors.onSurfaceVariant
+                      : AppColors.sectionLabel,
+                  tooltip: activeTag,
+                ),
+                if (delay != null)
+                  row('Ping', '$delay ms', pingColor(delay))
+                else if (a.fastestDelayMs != null &&
+                    state != CoreProbeState.probing)
+                  row(
+                    'Best ping',
+                    '${a.fastestDelayMs} ms',
+                    pingColor(a.fastestDelayMs),
+                  ),
+                if (a.totalNodeCount > 0)
+                  row(
+                    'Nodes',
+                    a.observedCount == 0 && state == CoreProbeState.probing
+                        ? 'probing ${a.totalNodeCount}…'
+                        : '${a.aliveCount}/${a.totalNodeCount} alive',
+                    a.observedCount == 0
+                        ? AppColors.sectionLabel
+                        : a.aliveCount > 0
+                        ? AppColors.onSurfaceVariant
+                        : AppColors2.error,
+                  ),
+                if (nextProbe != null)
+                  row('Next probe', nextProbe, AppColors.sectionLabel),
+              ] else ...[
+                row(
+                  'Outbound',
+                  activeShort ?? 'proxy',
+                  AppColors.onSurfaceVariant,
+                  tooltip: activeTag,
+                ),
+                row(
+                  'Routes',
+                  (a.proxyConns + a.directConns + a.blockConns) == 0
+                      ? 'waiting…'
+                      : '${a.proxyConns} proxy'
+                            '${a.directConns > 0 ? ' · ${a.directConns} dir' : ''}',
+                  (a.proxyConns + a.directConns + a.blockConns) == 0
+                      ? AppColors.sectionLabel
+                      : AppColors.onSurfaceVariant,
+                ),
+                if (a.proxyTotalBytes > 0 || a.directTotalBytes > 0)
+                  row(
+                    'Split',
+                    a.directTotalBytes > 0
+                        ? '${CoreActivity.formatBytes(a.proxyTotalBytes)} · ${CoreActivity.formatBytes(a.directTotalBytes)} dir'
+                        : CoreActivity.formatBytes(a.proxyTotalBytes),
+                    AppColors.sectionLabel,
+                  ),
+              ],
+              if (a.statusNote.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  a.statusNote,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: AppColors.label),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
