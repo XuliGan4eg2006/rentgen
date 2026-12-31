@@ -1,8 +1,12 @@
 import 'package:flutter/services.dart';
 
-/// Communicates with the macOS menu-bar item (tray icon).
+/// Communicates with the macOS menu-bar item (tray icon) and system wake events.
 class TrayBridge {
-  TrayBridge({required this.onToggleConnection, required this.onShowWindow}) {
+  TrayBridge({
+    required this.onToggleConnection,
+    required this.onShowWindow,
+    this.onWake,
+  }) {
     _channel.setMethodCallHandler(_handle);
   }
 
@@ -10,6 +14,7 @@ class TrayBridge {
 
   final void Function() onToggleConnection;
   final void Function() onShowWindow;
+  final void Function()? onWake;
 
   Future<void> _handle(MethodCall call) async {
     switch (call.method) {
@@ -17,6 +22,8 @@ class TrayBridge {
         onToggleConnection();
       case 'show':
         onShowWindow();
+      case 'wake':
+        onWake?.call();
     }
   }
 

@@ -7,6 +7,7 @@ class AppDelegate: FlutterAppDelegate {
   private var trayChannel: FlutterMethodChannel?
   private var trayItem: NSStatusItem?
   private var trayHandler: TrayHandler?
+  private var wakeObserver: NSObjectProtocol?
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
     super.applicationDidFinishLaunching(notification)
@@ -38,6 +39,22 @@ class AppDelegate: FlutterAppDelegate {
         self?.trayChannel?.invokeMethod("show", arguments: nil)
       }
     )
+
+    wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didWakeNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      self?.trayChannel?.invokeMethod("wake", arguments: nil)
+    }
+  }
+
+  override func applicationWillTerminate(_ notification: Notification) {
+    if let observer = wakeObserver {
+      NSWorkspace.shared.notificationCenter.removeObserver(observer)
+      wakeObserver = nil
+    }
+    super.applicationWillTerminate(notification)
   }
 
   private func handleWindowCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {

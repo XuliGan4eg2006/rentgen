@@ -1,5 +1,7 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/system_proxy.dart';
 import '../../models/server.dart';
 import '../../state/app_controller.dart';
 import '../../theme/tokens.dart';
@@ -9,6 +11,7 @@ import '../widgets/app_icon.dart';
 import '../widgets/controls.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/glass.dart';
+import '../widgets/toast.dart';
 import '../widgets/toolbar.dart';
 import '../widgets/ping.dart';
 import 'bottom_row.dart';
@@ -237,6 +240,18 @@ class _Toolbar extends StatelessWidget {
           tooltip: 'Update subscriptions',
           busy: app.updatingSubscriptions,
           onTap: app.updateSubscriptions,
+        ),
+        ToolbarButton(
+          icon: AppIcons.copy,
+          tooltip: 'Copy shell proxy export',
+          onTap: () {
+            final cmd = SystemProxy.shellExportCommand(
+              httpPort: app.settings.httpPort,
+              socksPort: app.settings.socksPort,
+            );
+            Clipboard.setData(ClipboardData(text: cmd));
+            showToast(context, 'Copied shell proxy export');
+          },
         ),
         ToolbarButton(
           icon: AppIcons.plus,
