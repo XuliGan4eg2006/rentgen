@@ -1,0 +1,99 @@
+# Builds Android APKs when a tag is pushed, or by hand from the Actions tab.
+#
+# Downloads libXray.aar and geoip/geosite assets inside the runner so the local
+# repository stays clean of Android binaries. Produces per-ABI split APKs
+# (arm64-v8a is the one for modern Android phones) plus a universal APK.
+#
+# Optional release signing: if ANDROID_KEYSTORE_BASE64, ANDROID_STORE_PASSWORD,
+# ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD secrets are configured on the
+# repository, the APKs are signed with that keystore; otherwise they fall back
+# to debug signing so sideloading works out of the box.
+name: Android
+
+on:
+  push:
+    tags: ['*']
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Keep in step with the Flutter used locally (`flutter --version`).
+  FLUTTER_VERSION: 3.50.1
+
+jobs:
+  build:
+    name: Build for Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Fetch libXray.aar and geo assets
+        run: python3 tool/prepare_android_deps.py
+
+      - name: Configure release signing (optional)
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+          cat > android/key.properties <<EOF
+          storeFile=release.keystore
+          storePassword=${ANDROID_STORE_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          EOF
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      - name: Build split APKs
+        run: flutter build apk --release --split-per-abi
+
+      - name: Build universal APK
+        run: flutter build apk --release
+
+      - name: Collect APKs
+        run: |
+          mkdir -p dist-android
+          ref="${GITHUB_REF_NAME//\//-}"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android/rentgen-${ref}-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android/rentgen-${ref}-armeabi-v7a.apk"
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "dist-android/rentgen-${ref}-x86_64.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist-android/rentgen-${ref}-universal.apk"
+          ls -lh dist-android
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: rentgen-android-${{ github.ref_name }}
+          path: dist-android/*.apk
+          if-no-files-found: error

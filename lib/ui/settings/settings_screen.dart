@@ -1,3 +1,6 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -87,19 +90,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return number != null && number >= min && number <= max;
   }
 
+  bool get _isAndroid => !kIsWeb && Platform.isAndroid;
+
   List<_Section> _sections() => [
     _Section('CONNECTION', [
-      _Row(
-        'Mode',
-        description:
-            'TUN routes all apps; proxy only apps that respect system settings',
-        Segmented<ConnectionMode>(
-          values: ConnectionMode.values,
-          selected: s.mode,
-          label: (m) => m.label,
-          onChanged: _setMode,
+      if (_isAndroid)
+        const _Row(
+          'Mode',
+          Text(
+            'Android VPN',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: AppColors.primary,
+            ),
+          ),
+          description: 'Routes all device apps through Android VpnService + libXray',
+        )
+      else
+        _Row(
+          'Mode',
+          description:
+              'TUN routes all apps; proxy only apps that respect system settings',
+          Segmented<ConnectionMode>(
+            values: ConnectionMode.values,
+            selected: s.mode,
+            label: (m) => m.label,
+            onChanged: _setMode,
+          ),
         ),
-      ),
       _Row(
         'Connect on launch',
         AppSwitch(
@@ -422,46 +441,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onChanged: (v) => s.update((s) => s.allowLan = v),
         ),
       ),
-      _Row(
-        'Shell proxy export',
-        description: 'Copy http_proxy / https_proxy / all_proxy for terminal tools',
-        SmallButton(
-          label: 'Copy export',
-          onTap: () {
-            final cmd = SystemProxy.shellExportCommand(
-              httpPort: s.httpPort,
-              socksPort: s.socksPort,
-            );
-            Clipboard.setData(ClipboardData(text: cmd));
-            showToast(context, 'Copied shell proxy export');
-          },
+      if (!_isAndroid)
+        _Row(
+          'Shell proxy export',
+          description: 'Copy http_proxy / https_proxy / all_proxy for terminal tools',
+          SmallButton(
+            label: 'Copy export',
+            onTap: () {
+              final cmd = SystemProxy.shellExportCommand(
+                httpPort: s.httpPort,
+                socksPort: s.socksPort,
+              );
+              Clipboard.setData(ClipboardData(text: cmd));
+              showToast(context, 'Copied shell proxy export');
+            },
+          ),
         ),
-      ),
     ]),
     _Section('CORE', [
-      _Row(
-        'Xray-core',
-        description: app.coreInstallProgress != null
-            ? 'Downloading… ${(app.coreInstallProgress! * 100).round()}%'
-            : app.coreVersion != null
-            ? 'Installed: ${app.coreVersion}'
-            : 'Not installed — downloads automatically on first connect',
-        SmallButton(
-          label: app.coreVersion == null ? 'Install' : 'Check for updates',
-          busy: _checkingCore || app.coreInstallProgress != null,
-          onTap: _checkCore,
+      if (_isAndroid)
+        _Row(
+          'Xray-core',
+          Text(
+            app.coreVersion != null ? 'v${app.coreVersion}' : 'Bundled',
+            style: const TextStyle(
+              fontSize: 12,
+              color: AppColors.onSurfaceVariant,
+              fontFeatures: kTabular,
+            ),
+          ),
+          description: 'Embedded libXray with bundled geoip.dat & geosite.dat',
+        )
+      else ...[
+        _Row(
+          'Xray-core',
+          description: app.coreInstallProgress != null
+              ? 'Downloading… ${(app.coreInstallProgress! * 100).round()}%'
+              : app.coreVersion != null
+              ? 'Installed: ${app.coreVersion}'
+              : 'Not installed — downloads automatically on first connect',
+          SmallButton(
+            label: app.coreVersion == null ? 'Install' : 'Check for updates',
+            busy: _checkingCore || app.coreInstallProgress != null,
+            onTap: _checkCore,
+          ),
         ),
-      ),
-      _Row(
-        'Geo files',
-        description:
-            'geoip.dat, geosite.dat · ${_ago(app.installer?.geoUpdatedAt)}',
-        SmallButton(
-          label: 'Update',
-          busy: app.updatingGeo,
-          onTap: app.updateGeoFiles,
+        _Row(
+          'Geo files',
+          description:
+              'geoip.dat, geosite.dat · ${_ago(app.installer?.geoUpdatedAt)}',
+          SmallButton(
+            label: 'Update',
+            busy: app.updatingGeo,
+            onTap: app.updateGeoFiles,
+          ),
         ),
-      ),
+      ],
       _Row(
         'Log level',
         PopupSelect<CoreLogLevel>(
@@ -473,23 +508,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     ]),
     _Section('APP', [
-      _Row(
-        'Launch at login',
-        AppSwitch(
-          label: 'Launch at login',
-          value: s.launchAtLogin,
-          onChanged: (v) => s.update((s) => s.launchAtLogin = v),
+      if (!_isAndroid) ...[
+        _Row(
+          'Launch at login',
+          AppSwitch(
+            label: 'Launch at login',
+            value: s.launchAtLogin,
+            onChanged: (v) => s.update((s) => s.launchAtLogin = v),
+          ),
         ),
-      ),
-      _Row(
-        'Show in menu bar',
-        description: 'Quick connect from the menu bar',
-        AppSwitch(
-          label: 'Show in menu bar',
-          value: s.showInMenuBar,
-          onChanged: (v) => s.update((s) => s.showInMenuBar = v),
+        _Row(
+          'Show in menu bar',
+          description: 'Quick connect from the menu bar',
+          AppSwitch(
+            label: 'Show in menu bar',
+            value: s.showInMenuBar,
+            onChanged: (v) => s.update((s) => s.showInMenuBar = v),
+          ),
         ),
-      ),
+      ],
       _Row(
         'Default server sort',
         description: 'Initial order in Servers and Home picker',
@@ -654,35 +691,48 @@ class _Card extends StatelessWidget {
                   top: BorderSide(color: AppColors2.toolbarBorder),
                 ),
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
+              child: LayoutBuilder(
+                builder: (context, c) {
+                  final labelBlock = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        r.title,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      if (r.description != null) ...[
+                        const SizedBox(height: 2),
                         Text(
-                          r.title,
+                          r.description!,
                           style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
+                            fontSize: 12,
+                            color: AppColors.label,
                           ),
                         ),
-                        if (r.description != null) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            r.description!,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppColors.label,
-                            ),
-                          ),
-                        ],
                       ],
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  r.control,
-                ],
+                    ],
+                  );
+                  if (c.maxWidth < 380 && r.control is! AppSwitch) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        labelBlock,
+                        const SizedBox(height: 10),
+                        r.control,
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: labelBlock),
+                      const SizedBox(width: 16),
+                      r.control,
+                    ],
+                  );
+                },
               ),
             ),
         ],

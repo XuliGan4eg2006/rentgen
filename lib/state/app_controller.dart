@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../core/android_core.dart';
 import '../core/config_builder.dart';
 import '../core/core_installer.dart';
 import '../core/geo.dart';
@@ -47,10 +48,15 @@ class AppController extends ChangeNotifier {
     NativeTunSession Function(void Function(String) onLine)? createTunSession,
   }) : settings = settings ?? SettingsStore(),
        logs = logs ?? LogStore(),
-       _core = core ?? XrayCore(paths!),
+       _core = core ??
+           (!kIsWeb && Platform.isAndroid
+               ? AndroidXrayCore()
+               : XrayCore(paths!)),
        _lookupExitFn = lookupExit,
        _tunSessionFactory = createTunSession,
-       installer = paths == null ? null : CoreInstaller(paths),
+       installer = paths == null || (!kIsWeb && Platform.isAndroid)
+           ? null
+           : CoreInstaller(paths),
        _storage = Storage(paths?.stateFile) {
     watchdog = ConnectionWatchdog(
       settings: this.settings,
@@ -123,7 +129,7 @@ class AppController extends ChangeNotifier {
           coreActivityNotifier.value = a;
         }),
       )
-      ..add(_core.crashes.listen((_) => _onCoreCrash()));
+      ..add(_core.crashes.listen((code) => _onCoreCrash(code)));
 
     await settings.load();
     final stored = await _storage.load();
@@ -151,7 +157,7 @@ class AppController extends ChangeNotifier {
       );
     }
 
-    if (enableSystemIntegration) {
+    if (enableSystemIntegration && !kIsWeb && Platform.isMacOS) {
       _tray = TrayBridge(
         onToggleConnection: toggleConnection,
         onShowWindow: onShowWindow ?? () {},
@@ -160,10 +166,26 @@ class AppController extends ChangeNotifier {
       _syncTray();
     }
 
-    coreVersion = await installer?.installedVersion();
+    if (core is AndroidXrayCore) {
+      coreVersion = await core.xrayVersion();
+    } else {
+      coreVersion = await installer?.installedVersion();
+    }
     notifyListeners();
 
-    if (enableSystemIntegration &&
+    if (core is AndroidXrayCore && await core.isActiveOnSystem()) {
+      core.attachRunning(metricsPort: _metricsPort);
+      _status = ConnectionStatus.connected;
+      _connectedAt = DateTime.now();
+      _clock?.cancel();
+      _clock = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => clockTickNotifier.value++,
+      );
+      logs.log(LogLevel.info, 'vpn', 'reattached to active Android VPN');
+      notifyListeners();
+    } else if (enableSystemIntegration &&
+        !kIsWeb &&
         Platform.isMacOS &&
         settings.mode == ConnectionMode.tun) {
       await _tryRestoreTun();
@@ -435,7 +457,21 @@ class AppController extends ChangeNotifier {
         localCountry: userGeo?.countryCode,
       );
 
-      if (settings.mode == ConnectionMode.tun) {
+      if (_core is AndroidXrayCore) {
+        final config = buildTunConfig(server, opts);
+        _activeRunConfig = config;
+        logs.log(
+          LogLevel.info,
+          'vpn',
+          'starting Android VPN for ${server.name} (${server.stack})',
+        );
+        await _core.start(
+          config,
+          readyPort: settings.socksPort,
+          metricsPort: _metricsPort,
+          serverName: server.shortName,
+        );
+      } else if (settings.mode == ConnectionMode.tun) {
         final config = buildTunConfig(server, opts);
         _activeRunConfig = config;
         logs.log(
@@ -588,6 +624,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> _teardown() async {
     if (enableSystemIntegration &&
+        _core is! AndroidXrayCore &&
         settings.mode == ConnectionMode.systemProxy) {
       for (final e in await SystemProxy.disable()) {
         logs.log(LogLevel.warning, 'proxy', e);
@@ -617,8 +654,18 @@ class AppController extends ChangeNotifier {
     exitIp = null;
   }
 
-  Future<void> _onCoreCrash() async {
+  Future<void> _onCoreCrash(int code) async {
     if (_status != ConnectionStatus.connected) return;
+    // On Android, exit code 0 signals an explicit disconnect from the system
+    // VPN notification or Android VPN settings — do not undo the user's action.
+    if (_core is AndroidXrayCore && code == 0) {
+      await _teardown();
+      _status = ConnectionStatus.disconnected;
+      watchdog.kicked(delay: const Duration(milliseconds: 500));
+      notifyListeners();
+      _syncTray();
+      return;
+    }
     if (settings.reconnectAutomatically && _crashRetries < 3) {
       _crashRetries++;
       logs.log(
@@ -1095,10 +1142,11 @@ class AppController extends ChangeNotifier {
   bool stoppingLatency = false;
 
   Future<void> stopLatency() async {
+    if (!testingLatency || stoppingLatency) return;
     final tester = _latencyTester;
-    if (tester == null || stoppingLatency) return;
     stoppingLatency = true;
     notifyListeners();
+    if (tester == null) return;
     try {
       await tester.close();
     } finally {
@@ -1114,8 +1162,10 @@ class AppController extends ChangeNotifier {
     if (_closing || testingLatency || stoppingLatency || _servers.isEmpty) {
       return;
     }
+    final androidCore = _core is AndroidXrayCore ? _core : null;
     final probePaths = paths;
-    if (probePaths == null || !File(probePaths.xrayBinary).existsSync()) {
+    if (androidCore == null &&
+        (probePaths == null || !File(probePaths.xrayBinary).existsSync())) {
       _say('Install Xray-core before testing latency');
       return;
     }
@@ -1123,6 +1173,12 @@ class AppController extends ChangeNotifier {
         .where((s) => ids == null || ids.contains(s.id))
         .toList();
     if (targets.isEmpty) return;
+
+    if (androidCore != null) {
+      await _testLatencyAndroid(androidCore, targets);
+      return;
+    }
+    if (probePaths == null) return;
     final tester = LatencyTester(
       timeout: Duration(seconds: settings.pingTimeoutSeconds),
       attempts: settings.pingAttempts,
@@ -1228,6 +1284,91 @@ class AppController extends ChangeNotifier {
       await tester.close();
       _latencyTester = null;
       testingLatency = false;
+      _pingStates.clear();
+      watchdog.resume();
+      if (!_closing) notifyListeners();
+    }
+  }
+
+  Future<void> _testLatencyAndroid(
+    AndroidXrayCore androidCore,
+    List<Server> targets,
+  ) async {
+    latencyCompleted = 0;
+    latencyTotal = targets.length;
+    _pingStates.clear();
+    _pingStates.addEntries(
+      targets.map((s) => MapEntry(s.id, PingStatus.queued)),
+    );
+    testingLatency = true;
+    watchdog.pause();
+    notifyListeners();
+    var failed = 0;
+    try {
+      const chunkSize = 8;
+      for (var i = 0; i < targets.length; i += chunkSize) {
+        if (_closing || stoppingLatency) break;
+        final chunk = targets.sublist(
+          i,
+          (i + chunkSize).clamp(0, targets.length),
+        );
+        for (final s in chunk) {
+          _pingStates[s.id] = PingStatus.testing;
+        }
+        notifyListeners();
+        try {
+          final results = await androidCore.pingBatch(
+            chunk,
+            timeoutSeconds: settings.pingTimeoutSeconds,
+          );
+          if (_closing) return;
+          for (var j = 0; j < chunk.length; j++) {
+            final target = chunk[j];
+            final r = j < results.length
+                ? results[j]
+                : const AndroidPingResult(ok: false, error: 'No result');
+            final ms = r.ok ? r.delayMs : null;
+            if (ms == null) {
+              failed++;
+              if (r.error.isNotEmpty) {
+                logs.log(LogLevel.warning, 'latency', '${target.name}: ${r.error}');
+              }
+            }
+            _servers = [
+              for (final s in _servers)
+                if (s.id == target.id && identical(s.config, target.config))
+                  s.copyWith(
+                    pingMs: ms,
+                    clearPing: ms == null,
+                    pingFailed: ms == null,
+                  )
+                else
+                  s,
+            ];
+            _pingStates.remove(target.id);
+            latencyCompleted++;
+          }
+        } catch (error) {
+          for (final target in chunk) {
+            failed++;
+            logs.log(LogLevel.warning, 'latency', '${target.name}: $error');
+            _pingStates.remove(target.id);
+            latencyCompleted++;
+          }
+        }
+        notifyListeners();
+      }
+      if (!_closing) {
+        logs.log(
+          LogLevel.info,
+          'latency',
+          'Tested ${targets.length} profiles via libXray, $failed failed',
+        );
+        _persist();
+      }
+    } finally {
+      testingLatency = false;
+      stoppingLatency = false;
       _pingStates.clear();
       watchdog.resume();
       if (!_closing) notifyListeners();

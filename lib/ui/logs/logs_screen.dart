@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -110,11 +111,12 @@ class _LogsScreenState extends State<LogsScreen> {
                   tooltip: 'Copy all',
                   onTap: _copyAll,
                 ),
-                ToolbarButton(
-                  icon: AppIcons.folder,
-                  tooltip: 'Open log folder',
-                  onTap: _openFolder,
-                ),
+                if (kIsWeb || !Platform.isAndroid)
+                  ToolbarButton(
+                    icon: AppIcons.folder,
+                    tooltip: 'Open log folder',
+                    onTap: _openFolder,
+                  ),
                 ToolbarButton(
                   icon: AppIcons.trash,
                   tooltip: 'Clear log',
@@ -168,26 +170,26 @@ class _LogsScreenState extends State<LogsScreen> {
                         fontSize: 12,
                         color: AppColors.label,
                       ),
-                      child: Row(
+                      child: Wrap(
+                        spacing: 14,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(
                             running
-                                ? 'Xray-core running · PID ${app.corePid ?? '—'}'
+                                ? (app.corePid != null
+                                      ? 'Xray-core running · PID ${app.corePid}'
+                                      : 'Xray-core running')
                                 : 'Xray-core stopped',
                           ),
-                          const SizedBox(width: 16),
                           Text('${_thousands(app.logs.totalLines)} lines'),
-                          const SizedBox(width: 16),
                           Text(
                             '${_plural(app.logs.warnings, 'warning')} · ${_plural(app.logs.errors, 'error')}',
                           ),
-                          const Spacer(),
-                          Flexible(
-                            child: Text(
-                              app.logs.displayPath,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                          Text(
+                            app.logs.displayPath,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ],
                       ),

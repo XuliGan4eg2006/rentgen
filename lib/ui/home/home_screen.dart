@@ -1,12 +1,17 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/system_proxy.dart';
+import '../../models/core_activity.dart';
 import '../../models/server.dart';
 import '../../state/app_controller.dart';
 import '../../theme/tokens.dart';
 import '../actions.dart';
 import '../map/world_map.dart';
+import '../shell/core_activity_dialog.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/controls.dart';
 import '../widgets/dialogs.dart';
@@ -60,17 +65,34 @@ class HomeScreen extends StatelessWidget {
               children: [
                 _Toolbar(app: app, onOpenSettings: onOpenSettings),
                 Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                    // The connection and the watchdog are shown by the
-                    // sidebar, so the page itself only carries the map and
-                    // this row.
-                    child: Align(
-                      alignment: Alignment.bottomLeft,
-                      child: sel == null
-                          ? _EmptyState(app: app)
-                          : BottomRow(app: app),
-                    ),
+                  child: LayoutBuilder(
+                    builder: (context, c) {
+                      final compact = c.maxWidth < 720;
+                      return Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          compact ? 16 : 20,
+                          8,
+                          compact ? 16 : 20,
+                          compact ? 16 : 20,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (compact) ...[
+                              _MobileStatusCard(
+                                key: const Key('mobile-status'),
+                                app: app,
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            const Spacer(),
+                            sel == null
+                                ? _EmptyState(app: app)
+                                : BottomRow(app: app),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                 ),
               ],
@@ -91,39 +113,55 @@ class _EmptyState extends StatelessWidget {
     return Glass(
       color: AppColors.surfaceCardStrong,
       padding: const EdgeInsets.all(20),
-      child: Row(
-        children: [
-          const Expanded(
-            child: Column(
+      child: LayoutBuilder(
+        builder: (context, c) {
+          const textBlock = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'No servers yet',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'Add a subscription URL, or paste vless:// / vmess:// / trojan:// / ss:// links or Xray JSON.',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppColors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          );
+          final buttons = Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              _PrimaryButton(
+                label: 'Paste from clipboard',
+                outlined: true,
+                onTap: () => importFromClipboard(context, app),
+              ),
+              _PrimaryButton(
+                label: 'Add subscription',
+                onTap: () => showAddSubscriptionDialog(context, app),
+              ),
+            ],
+          );
+          if (c.maxWidth < 560) {
+            return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'No servers yet',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                ),
-                SizedBox(height: 4),
-                Text(
-                  'Add a subscription URL, or paste vless:// / vmess:// / trojan:// / ss:// links or Xray JSON.',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: AppColors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          _PrimaryButton(
-            label: 'Paste from clipboard',
-            outlined: true,
-            onTap: () => importFromClipboard(context, app),
-          ),
-          const SizedBox(width: 10),
-          _PrimaryButton(
-            label: 'Add subscription',
-            onTap: () => showAddSubscriptionDialog(context, app),
-          ),
-        ],
+              mainAxisSize: MainAxisSize.min,
+              children: [textBlock, const SizedBox(height: 14), buttons],
+            );
+          }
+          return Row(
+            children: [
+              const Expanded(child: textBlock),
+              const SizedBox(width: 16),
+              buttons,
+            ],
+          );
+        },
       ),
     );
   }
@@ -241,24 +279,147 @@ class _Toolbar extends StatelessWidget {
           busy: app.updatingSubscriptions,
           onTap: app.updateSubscriptions,
         ),
-        ToolbarButton(
-          icon: AppIcons.copy,
-          tooltip: 'Copy shell proxy export',
-          onTap: () {
-            final cmd = SystemProxy.shellExportCommand(
-              httpPort: app.settings.httpPort,
-              socksPort: app.settings.socksPort,
-            );
-            Clipboard.setData(ClipboardData(text: cmd));
-            showToast(context, 'Copied shell proxy export');
-          },
-        ),
+        if (kIsWeb || !Platform.isAndroid)
+          ToolbarButton(
+            icon: AppIcons.copy,
+            tooltip: 'Copy shell proxy export',
+            onTap: () {
+              final cmd = SystemProxy.shellExportCommand(
+                httpPort: app.settings.httpPort,
+                socksPort: app.settings.socksPort,
+              );
+              Clipboard.setData(ClipboardData(text: cmd));
+              showToast(context, 'Copied shell proxy export');
+            },
+          ),
         ToolbarButton(
           icon: AppIcons.plus,
           tooltip: 'Import from clipboard',
           onTap: () => importFromClipboard(context, app),
         ),
       ],
+    );
+  }
+}
+
+/// Compact status + Xray core activity banner shown at the top of Home on
+/// mobile screens (where the desktop sidebar is replaced by bottom nav).
+class _MobileStatusCard extends StatelessWidget {
+  const _MobileStatusCard({super.key, required this.app});
+  final AppController app;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        app.coreActivityNotifier,
+        app.clockTickNotifier,
+      ]),
+      builder: (context, _) {
+        final status = app.status;
+        final title = switch (status) {
+          ConnectionStatus.connected => 'Connected',
+          ConnectionStatus.connecting => 'Connecting…',
+          ConnectionStatus.disconnecting => 'Disconnecting…',
+          ConnectionStatus.disconnected => 'Not connected',
+        };
+        final ip = app.isConnected ? app.exitIp : null;
+        final a = app.coreActivity;
+        final coreSummary = !app.isConnected
+            ? null
+            : a.hasBalancers || a.hasObservatory
+            ? [
+                if (a.activeOutbound != null)
+                  CoreActivity.compactTag(a.activeOutbound!)
+                else if (a.probeState == CoreProbeState.probing)
+                  'Probing…',
+                if (a.activeDelayMs != null) '${a.activeDelayMs} ms',
+                if (a.totalNodeCount > 0)
+                  '${a.aliveCount}/${a.totalNodeCount} alive',
+              ].join(' · ')
+            : 'Outbound ${CoreActivity.compactTag(a.activeOutbound ?? 'proxy')}';
+
+        return Glass(
+          color: AppColors.surfaceGlass,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  StatusDot(on: app.isConnected),
+                  const SizedBox(width: 8),
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (app.isConnected)
+                    Text(
+                      app.sessionLabel,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.label,
+                        fontFeatures: kTabular,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                app.isConnected
+                    ? (ip != null ? 'Exit IP $ip' : 'Tunnel active')
+                    : 'Tap Connect to route traffic through Xray',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, color: AppColors.label),
+              ),
+              if (coreSummary != null && coreSummary.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Hoverable(
+                  onTap: () => showCoreActivityDialog(context, app),
+                  builder: (context, hover, _) => Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: hover ? 0.09 : 0.05),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppColors.outline),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Xray · $coreSummary',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: AppColors.onSurfaceVariant,
+                              fontFeatures: kTabular,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        const AppIcon(
+                          AppIcons.more,
+                          size: 14,
+                          color: AppColors.sectionLabel,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }

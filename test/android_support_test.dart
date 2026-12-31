@@ -1,0 +1,264 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:rentgen/core/android_core.dart';
+import 'package:rentgen/core/paths.dart';
+import 'package:rentgen/models/server.dart';
+import 'package:rentgen/state/app_controller.dart';
+import 'package:rentgen/state/log_store.dart';
+import 'package:rentgen/state/settings.dart';
+import 'package:rentgen/state/storage.dart';
+import 'package:rentgen/theme/tokens.dart';
+import 'package:rentgen/ui/shell/app_shell.dart';
+import 'package:rentgen/ui/shell/sidebar.dart';
+
+import 'support/fake_core.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('AndroidXrayCore', () {
+    const channel = MethodChannel('rentgen/android_vpn');
+    late List<MethodCall> calls;
+    late bool nativeRunning;
+    late String? nativeError;
+    late String? pingResponse;
+
+    setUp(() {
+      calls = [];
+      nativeRunning = false;
+      nativeError = null;
+      pingResponse = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls.add(call);
+            switch (call.method) {
+              case 'start':
+                nativeRunning = true;
+                return null;
+              case 'stop':
+                nativeRunning = false;
+                return null;
+              case 'status':
+                return {
+                  'running': nativeRunning,
+                  'starting': false,
+                  'error': nativeError,
+                };
+              case 'logs':
+                return '';
+              case 'xrayVersion':
+                return '26.12.31';
+              case 'pingBatch':
+                return pingResponse;
+              default:
+                return null;
+            }
+          });
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('start injects tun inbound, normalizes legacy vnext, and stops cleanly', () async {
+      final core = AndroidXrayCore(channel: channel);
+      final config = {
+        'inbounds': [
+          {'tag': 'socks', 'protocol': 'socks', 'port': 10808, 'listen': '127.0.0.1'},
+        ],
+        'outbounds': [
+          {
+            'tag': 'proxy',
+            'protocol': 'vless',
+            'settings': {
+              'vnext': [
+                {
+                  'address': 'example.com',
+                  'port': 443,
+                  'users': [
+                    {'id': '11111111-1111-1111-1111-111111111111', 'encryption': 'none'},
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      };
+
+      await core.start(
+        config,
+        readyPort: 10808,
+        metricsPort: 11111,
+        serverName: 'Frankfurt',
+      );
+      expect(core.isRunning, isTrue);
+      expect(await core.xrayVersion(), '26.12.31');
+      expect(await core.isActiveOnSystem(), isTrue);
+
+      final startCall = calls.firstWhere((c) => c.method == 'start');
+      final args = (startCall.arguments as Map).cast<String, dynamic>();
+      expect(args['serverName'], 'Frankfurt');
+
+      final sent = jsonDecode(args['config'] as String) as Map<String, dynamic>;
+      final inbounds = (sent['inbounds'] as List).cast<Map<String, dynamic>>();
+      expect(inbounds.first['protocol'], 'tun');
+      expect(inbounds.first['tag'], 'tun');
+
+      final outbound = ((sent['outbounds'] as List).first as Map).cast<String, dynamic>();
+      final settings = (outbound['settings'] as Map).cast<String, dynamic>();
+      expect(settings.containsKey('vnext'), isFalse);
+      expect(settings['address'], 'example.com');
+      expect(settings['port'], 443);
+
+      await core.stop();
+      expect(core.isRunning, isFalse);
+      expect(calls.any((c) => c.method == 'stop'), isTrue);
+    });
+
+    test('pingBatch parses libXray results including errors', () async {
+      pingResponse = jsonEncode({
+        'success': true,
+        'data': {
+          'results': [
+            {'success': true, 'delay': 124, 'error': ''},
+            {'success': false, 'delay': 0, 'error': 'i/o timeout'},
+          ],
+        },
+      });
+      final core = AndroidXrayCore(channel: channel);
+      final servers = [
+        Server(
+          id: 's1',
+          name: 'DE',
+          kind: ServerKind.link,
+          config: {'protocol': 'freedom'},
+        ),
+        Server(
+          id: 's2',
+          name: 'NL',
+          kind: ServerKind.link,
+          config: {'protocol': 'freedom'},
+        ),
+      ];
+
+      final res = await core.pingBatch(servers, timeoutSeconds: 5);
+      expect(res, hasLength(2));
+      expect(res[0].ok, isTrue);
+      expect(res[0].delayMs, 124);
+      expect(res[1].ok, isFalse);
+      expect(res[1].delayMs, isNull);
+      expect(res[1].error, 'i/o timeout');
+
+      final batchError = AndroidXrayCore.parseAndroidPingBatchResponse(
+        jsonEncode({'success': false, 'error': 'bad request'}),
+        2,
+      );
+      expect(batchError.every((r) => !r.ok && r.error == 'bad request'), isTrue);
+    });
+  });
+
+  testWidgets('mobile viewport uses bottom nav and renders all tabs without overflow', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    late Directory root;
+    late AppController app;
+    await tester.runAsync(() async {
+      root = await Directory.systemTemp.createTemp('rentgen-mobile-');
+      AppPaths.overrideForTests(root);
+      final paths = await AppPaths.get();
+      await paths.coreDir.create(recursive: true);
+      await File(paths.xrayBinary).writeAsString('not really xray');
+      await Storage(paths.stateFile).flush(
+        StoredState(
+          selectedId: 'a',
+          subscriptions: [
+            Subscription(
+              id: 's1',
+              name: 'My sub',
+              url: 'https://example.test/sub',
+              updatedAt: DateTime.now(),
+            ),
+          ],
+          servers: [
+            Server(
+              id: 'a',
+              name: 'Amsterdam Fast Node',
+              kind: ServerKind.link,
+              config: {'protocol': 'freedom'},
+              subscriptionId: 's1',
+            ),
+          ],
+        ),
+      );
+      app = AppController(
+        core: FakeCore(),
+        settings: SettingsStore(),
+        paths: paths,
+        logs: LogStore(persist: false),
+        enableSystemIntegration: false,
+      );
+      await app.init();
+    });
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(),
+          home: AppShell(app: app),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Mobile layout uses bottom navigation bar instead of desktop sidebar.
+      expect(find.byKey(const Key('mobile-nav')), findsOneWidget);
+      expect(find.byType(Sidebar), findsNothing);
+      expect(find.byKey(const Key('mobile-status')), findsOneWidget);
+
+      // Navigate through all 4 tabs via bottom navigation without overflow.
+      final nav = find.byKey(const Key('mobile-nav'));
+      for (final label in ['Servers', 'Logs', 'Settings', 'Home']) {
+        await tester.tap(find.descendant(of: nav, matching: find.text(label)));
+        await tester.pumpAndSettle();
+      }
+
+      // Connect and verify mobile status card reflects live state & exit IP.
+      await tester.runAsync(app.connect);
+      app.exitIp = '198.51.100.42';
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      final statusCard = find.byKey(const Key('mobile-status'));
+      expect(
+        find.descendant(of: statusCard, matching: find.text('Connected')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: statusCard,
+          matching: find.text('Exit IP 198.51.100.42'),
+        ),
+        findsOneWidget,
+      );
+    } finally {
+      await tester.runAsync(app.disconnect);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(() async {
+        await app.shutdown();
+        app.dispose();
+        await root.delete(recursive: true);
+      });
+    }
+  });
+}

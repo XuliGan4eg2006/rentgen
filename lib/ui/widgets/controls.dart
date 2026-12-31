@@ -29,49 +29,52 @@ class Segmented<T> extends StatelessWidget {
         borderRadius: BorderRadius.circular(9),
         border: Border.all(color: AppColors.outline),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (i, v) in values.indexed) ...[
-            if (i > 0) const SizedBox(width: 2),
-            Semantics(
-              button: true,
-              selected: v == selected,
-              child: Hoverable(
-                onTap: () => onChanged(v),
-                builder: (context, hover, _) {
-                  final on = v == selected;
-                  return AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    height: 28,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(6),
-                      color: on
-                          ? AppColors2.segmentSelected
-                          : hover
-                          ? Colors.white.withValues(alpha: 0.05)
-                          : Colors.transparent,
-                    ),
-                    child: Text(
-                      label(v),
-                      maxLines: 1,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (i, v) in values.indexed) ...[
+              if (i > 0) const SizedBox(width: 2),
+              Semantics(
+                button: true,
+                selected: v == selected,
+                child: Hoverable(
+                  onTap: () => onChanged(v),
+                  builder: (context, hover, _) {
+                    final on = v == selected;
+                    return AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      height: 28,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(6),
                         color: on
-                            ? AppColors2.onSegmentSelected
-                            : AppColors.onSurfaceVariant,
-                        fontFeatures: kTabular,
+                            ? AppColors2.segmentSelected
+                            : hover
+                            ? Colors.white.withValues(alpha: 0.05)
+                            : Colors.transparent,
                       ),
-                    ),
-                  );
-                },
+                      child: Text(
+                        label(v),
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+                          color: on
+                              ? AppColors2.onSegmentSelected
+                              : AppColors.onSurfaceVariant,
+                          fontFeatures: kTabular,
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -186,14 +189,18 @@ class SmallButton extends StatelessWidget {
               ),
               const SizedBox(width: 8),
             ],
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: onTap == null && !busy
-                    ? AppColors.sectionLabel
-                    : AppColors.onSurface,
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: onTap == null && !busy
+                      ? AppColors.sectionLabel
+                      : AppColors.onSurface,
+                ),
               ),
             ),
             if (trailing != null) ...[const SizedBox(width: 6), trailing!],

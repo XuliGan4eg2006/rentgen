@@ -39,6 +39,8 @@ class PageToolbar extends StatelessWidget {
               child: IgnorePointer(
                 child: Text(
                   title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
@@ -92,7 +94,7 @@ class _SearchFieldState extends State<SearchField> {
   Widget build(BuildContext context) {
     return Flexible(
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: widget.width, minWidth: 120),
+        constraints: BoxConstraints(maxWidth: widget.width, minWidth: 80),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
           height: 34,

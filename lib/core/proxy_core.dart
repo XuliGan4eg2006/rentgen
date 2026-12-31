@@ -644,8 +644,7 @@ class XrayCore implements ProxyCore {
   }
 
   /// Resolves a complete [CoreActivity] snapshot from raw telemetry inputs.
-  /// Exposed for deterministic unit testing across all balancer patterns.
-  @visibleForTesting
+  /// Shared between [XrayCore], [AndroidXrayCore], and unit tests.
   static CoreActivity buildCoreActivity({
     required bool running,
     required CoreConfigMeta meta,

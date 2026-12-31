@@ -50,6 +50,19 @@ class BottomRow extends StatelessWidget {
             ),
           );
         }
+        if (c.maxWidth < 520) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              speeds,
+              const SizedBox(height: 10),
+              picker,
+              const SizedBox(height: 10),
+              button,
+            ],
+          );
+        }
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -88,31 +101,33 @@ class SpeedsCard extends StatelessWidget {
     return Glass(
       color: AppColors.surfaceCard,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: _Speed(
-              icon: AppIcons.arrowDown,
-              label: 'Download',
-              value: sample == null ? '—' : formatSpeed(sample!.downBps),
-              color: AppColors.primary,
-              samples: [for (final s in shown) s.downBps],
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: _Speed(
+                icon: AppIcons.arrowDown,
+                label: 'Download',
+                value: sample == null ? '—' : formatSpeed(sample!.downBps),
+                color: AppColors.primary,
+                samples: [for (final s in shown) s.downBps],
+              ),
             ),
-          ),
-          const SizedBox(width: 16),
-          Container(width: 1, color: AppColors.outline),
-          const SizedBox(width: 16),
-          Expanded(
-            child: _Speed(
-              icon: AppIcons.arrowUp,
-              label: 'Upload',
-              value: sample == null ? '—' : formatSpeed(sample!.upBps),
-              color: AppColors2.warning,
-              samples: [for (final s in shown) s.upBps],
+            const SizedBox(width: 16),
+            Container(width: 1, color: AppColors.outline),
+            const SizedBox(width: 16),
+            Expanded(
+              child: _Speed(
+                icon: AppIcons.arrowUp,
+                label: 'Upload',
+                value: sample == null ? '—' : formatSpeed(sample!.upBps),
+                color: AppColors2.warning,
+                samples: [for (final s in shown) s.upBps],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
