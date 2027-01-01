@@ -13,6 +13,7 @@ import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import '../widgets/controls.dart';
 import '../widgets/routing_rules_dialog.dart';
+import '../widgets/split_tunnel_dialog.dart';
 import '../widgets/toast.dart';
 import '../widgets/toolbar.dart';
 
@@ -395,6 +396,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onChanged: (v) => s.update((s) => s.blockAds = v),
         ),
       ),
+      if (app.supportsSplitTunneling)
+        _Row(
+          'Per-app split tunneling',
+          description: switch (s.splitTunnelMode) {
+            SplitTunnelMode.all => 'All apps routed through VPN',
+            SplitTunnelMode.bypass => s.splitTunnelApps.isEmpty
+                ? 'All apps routed through VPN'
+                : 'Bypassing ${s.splitTunnelApps.length} app${s.splitTunnelApps.length == 1 ? '' : 's'}',
+            SplitTunnelMode.only => s.splitTunnelApps.isEmpty
+                ? 'All apps routed through VPN'
+                : 'Proxying only ${s.splitTunnelApps.length} app${s.splitTunnelApps.length == 1 ? '' : 's'}',
+          },
+          SmallButton(
+            label: 'Configure…',
+            onTap: () => showSplitTunnelDialog(context, app),
+          ),
+        ),
       _Row(
         'Custom rules',
         description: s.customRuleCount == 0

@@ -185,11 +185,7 @@ class RentgenVpnService : VpnService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 builder.setMetered(false)
             }
-            try {
-                builder.addDisallowedApplication(packageName)
-            } catch (_: Exception) {
-                // Ignore if disallowed list fails on restricted profiles.
-            }
+            applySplitTunneling(builder)
 
             val pfd = builder.establish()
                 ?: throw IllegalStateException("Android did not grant VPN interface")
@@ -227,6 +223,44 @@ class RentgenVpnService : VpnService() {
             RentgenWidgetUpdater.updateAll(applicationContext)
             stopForegroundCompat()
             stopSelf()
+        }
+    }
+
+    private fun applySplitTunneling(builder: Builder) {
+        val (mode, rawPackages) = RentgenWidgetStore.loadSplitTunnel(applicationContext)
+        val packages = rawPackages
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != packageName }
+
+        if (mode == "only" && packages.isNotEmpty()) {
+            // Android forbids combining addAllowedApplication and
+            // addDisallowedApplication on the same Builder. Excluding
+            // packageName from the allowed list keeps Xray out of the TUN.
+            var added = 0
+            for (pkg in packages) {
+                try {
+                    builder.addAllowedApplication(pkg)
+                    added++
+                } catch (_: Exception) {
+                    // Skip uninstalled or inaccessible packages.
+                }
+            }
+            if (added > 0) return
+        }
+
+        try {
+            builder.addDisallowedApplication(packageName)
+        } catch (_: Exception) {
+            // Ignore if disallowed list fails on restricted profiles.
+        }
+        if (mode == "bypass") {
+            for (pkg in packages) {
+                try {
+                    builder.addDisallowedApplication(pkg)
+                } catch (_: Exception) {
+                    // Skip uninstalled or inaccessible packages.
+                }
+            }
         }
     }
 

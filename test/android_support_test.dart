@@ -314,6 +314,235 @@ void main() {
       payload = null;
       expect(await core.dynamicColors(), isNull);
     });
+
+    test('installedApps parses list and start/syncWidgetState forward split tunneling', () async {
+      Map<String, dynamic>? startArgs;
+      Map<String, dynamic>? synced;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            switch (call.method) {
+              case 'installedApps':
+                return [
+                  {
+                    'packageName': 'org.telegram.messenger',
+                    'label': 'Telegram',
+                    'isSystem': false,
+                    'hasLauncher': true,
+                  },
+                  {
+                    'packageName': 'com.android.vending',
+                    'label': '',
+                    'isSystem': true,
+                    'hasLauncher': true,
+                  },
+                  {'packageName': '', 'label': 'Ignored'},
+                ];
+              case 'start':
+                startArgs = (call.arguments as Map).cast<String, dynamic>();
+                return null;
+              case 'syncWidgetState':
+                synced = (call.arguments as Map).cast<String, dynamic>();
+                return null;
+              case 'status':
+                return {'running': true, 'starting': false};
+              case 'logs':
+                return '';
+              default:
+                return null;
+            }
+          });
+
+      final core = AndroidXrayCore(channel: channel);
+      final apps = await core.installedApps();
+      expect(apps, hasLength(2));
+      expect(apps[0].packageName, 'org.telegram.messenger');
+      expect(apps[0].label, 'Telegram');
+      expect(apps[0].isSystem, isFalse);
+      expect(apps[1].packageName, 'com.android.vending');
+      expect(apps[1].label, 'com.android.vending');
+      expect(apps[1].isSystem, isTrue);
+
+      await core.start(
+        {
+          'inbounds': [
+            {'tag': 'socks', 'protocol': 'socks', 'port': 10808, 'listen': '127.0.0.1'},
+          ],
+          'outbounds': [
+            {'tag': 'proxy', 'protocol': 'freedom'},
+          ],
+        },
+        readyPort: 10808,
+        metricsPort: 11111,
+        serverName: 'DE',
+        splitTunnelMode: 'bypass',
+        splitTunnelApps: ['com.bank.app', 'ru.local.app'],
+      );
+      expect(startArgs?['splitTunnelMode'], 'bypass');
+      expect(startArgs?['splitTunnelApps'], ['com.bank.app', 'ru.local.app']);
+
+      await core.syncWidgetState(
+        status: 'connected',
+        selectedId: 'srv-1',
+        selectedName: 'DE',
+        selectedCountry: 'DE',
+        selectedStack: 'VLESS',
+        selectedPingMs: 42,
+        exitIp: '1.2.3.4',
+        coreSummary: '',
+        serversJson: '[]',
+        configs: const {},
+        splitTunnelMode: 'only',
+        splitTunnelApps: const ['org.telegram.messenger'],
+      );
+      expect(synced?['splitTunnelMode'], 'only');
+      expect(synced?['splitTunnelApps'], ['org.telegram.messenger']);
+    });
+  });
+
+  group('Per-app split tunneling', () {
+    test('SettingsStore persists splitTunnelMode and deduplicated splitTunnelApps', () async {
+      SharedPreferences.setMockInitialValues({});
+      final settings = SettingsStore();
+      await settings.load();
+      expect(settings.splitTunnelMode, SplitTunnelMode.all);
+      expect(settings.splitTunnelApps, isEmpty);
+
+      settings.update((s) {
+        s.splitTunnelMode = SplitTunnelMode.bypass;
+        s.splitTunnelApps = ['org.telegram.messenger', 'com.bank.app'];
+      });
+      await Future<void>.delayed(Duration.zero);
+
+      final reloaded = SettingsStore();
+      await reloaded.load();
+      expect(reloaded.splitTunnelMode, SplitTunnelMode.bypass);
+      expect(reloaded.splitTunnelApps, ['com.bank.app', 'org.telegram.messenger']);
+    });
+
+    testWidgets('SettingsScreen opens SplitTunnelDialog on Android and saves rules', (
+      tester,
+    ) async {
+      const channel = MethodChannel('rentgen/android_vpn');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            switch (call.method) {
+              case 'installedApps':
+                return [
+                  {
+                    'packageName': 'org.telegram.messenger',
+                    'label': 'Telegram',
+                    'isSystem': false,
+                    'hasLauncher': true,
+                  },
+                  {
+                    'packageName': 'com.bank.mobile',
+                    'label': 'MyBank',
+                    'isSystem': false,
+                    'hasLauncher': true,
+                  },
+                  {
+                    'packageName': 'com.android.vending',
+                    'label': 'Google Play Store',
+                    'isSystem': true,
+                    'hasLauncher': true,
+                  },
+                ];
+              case 'status':
+                return {'running': false, 'starting': false};
+              case 'logs':
+                return '';
+              default:
+                return null;
+            }
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+
+      SharedPreferences.setMockInitialValues({});
+      final app = AppController(
+        core: AndroidXrayCore(channel: channel),
+        settings: SettingsStore(),
+        logs: LogStore(persist: false),
+        enableSystemIntegration: false,
+      );
+      addTearDown(app.dispose);
+      await tester.runAsync(app.init);
+      expect(app.supportsSplitTunneling, isTrue);
+
+      // Verify iOS and desktop cores do not advertise split tunneling.
+      final iosApp = AppController(
+        core: IosXrayCore(),
+        settings: SettingsStore(),
+        logs: LogStore(persist: false),
+        enableSystemIntegration: false,
+      );
+      addTearDown(iosApp.dispose);
+      expect(iosApp.supportsSplitTunneling, isFalse);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(),
+          home: Scaffold(body: SettingsScreen(app: app)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final rowFinder = find.byKey(const ValueKey('Per-app split tunneling'));
+      expect(rowFinder, findsOneWidget);
+      final configureBtn = find.descendant(
+        of: rowFinder,
+        matching: find.text('Configure…'),
+      );
+      await tester.ensureVisible(configureBtn);
+      await tester.tap(configureBtn);
+      await tester.pumpAndSettle();
+
+      // User apps visible; system app hidden by default.
+      expect(find.text('Telegram'), findsOneWidget);
+      expect(find.text('MyBank'), findsOneWidget);
+      expect(find.text('Google Play Store'), findsNothing);
+
+      // Search filters by package name.
+      await tester.enterText(find.byType(TextField).last, 'bank.mobile');
+      await tester.pumpAndSettle();
+      expect(find.text('MyBank'), findsOneWidget);
+      expect(find.text('Telegram'), findsNothing);
+
+      // Clear search, show system apps, select MyBank & Play Store.
+      await tester.enterText(find.byType(TextField).last, '');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('System apps'));
+      await tester.pumpAndSettle();
+      expect(find.text('Google Play Store'), findsOneWidget);
+
+      await tester.tap(find.text('MyBank'));
+      await tester.pumpAndSettle();
+      // Selecting an app while in 'All apps' auto-switches to 'Bypass selected'.
+      expect(find.text('1 app bypassed (direct)'), findsOneWidget);
+
+      await tester.tap(find.text('Only selected'));
+      await tester.pumpAndSettle();
+      expect(find.text('Only 1 app routed through VPN'), findsOneWidget);
+
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(app.settings.splitTunnelMode, SplitTunnelMode.only);
+      expect(app.settings.splitTunnelApps, ['com.bank.mobile']);
+      expect(find.text('Proxying only 1 app'), findsOneWidget);
+
+      // Re-open, tap Clear and Save -> resets to All apps.
+      await tester.tap(configureBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(app.settings.splitTunnelMode, SplitTunnelMode.all);
+      expect(app.settings.splitTunnelApps, isEmpty);
+    });
   });
 
   group('IosXrayCore', () {

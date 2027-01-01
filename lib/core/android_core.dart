@@ -24,6 +24,34 @@ class AndroidPingResult {
   final String error;
 }
 
+/// An installed Android application available for per-app split tunneling.
+class InstalledApp {
+  const InstalledApp({
+    required this.packageName,
+    required this.label,
+    this.isSystem = false,
+    this.hasLauncher = true,
+  });
+
+  final String packageName;
+  final String label;
+  final bool isSystem;
+  final bool hasLauncher;
+
+  static InstalledApp? fromMap(Object? raw) {
+    if (raw is! Map) return null;
+    final pkg = raw['packageName']?.toString().trim() ?? '';
+    if (pkg.isEmpty) return null;
+    final label = raw['label']?.toString().trim() ?? '';
+    return InstalledApp(
+      packageName: pkg,
+      label: label.isEmpty ? pkg : label,
+      isSystem: raw['isSystem'] == true,
+      hasLauncher: raw['hasLauncher'] != false,
+    );
+  }
+}
+
 /// [ProxyCore] backed by an embedded mobile `libXray` VPN bridge over a
 /// Flutter [MethodChannel] (`rentgen/android_vpn` on Android, `rentgen/ios_vpn`
 /// on iOS via [IosXrayCore]).
@@ -168,6 +196,17 @@ class AndroidXrayCore implements ProxyCore {
     }
   }
 
+  /// Lists installed Android apps for per-app VPN split tunneling.
+  Future<List<InstalledApp>> installedApps() async {
+    try {
+      final raw = await _channel.invokeListMethod<dynamic>('installedApps');
+      if (raw == null) return const [];
+      return raw.map(InstalledApp.fromMap).whereType<InstalledApp>().toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// Pushes current VPN status, selected server, sorted server list, and
   /// optional pre-built runnable TUN configs to Android home-screen widgets.
   Future<void> syncWidgetState({
@@ -181,6 +220,8 @@ class AndroidXrayCore implements ProxyCore {
     String coreSummary = '',
     String? serversJson,
     Map<String, String>? configs,
+    String? splitTunnelMode,
+    List<String>? splitTunnelApps,
   }) async {
     try {
       await _channel.invokeMethod<void>('syncWidgetState', {
@@ -194,6 +235,8 @@ class AndroidXrayCore implements ProxyCore {
         'coreSummary': coreSummary,
         'serversJson': ?serversJson,
         'configs': ?configs,
+        'splitTunnelMode': ?splitTunnelMode,
+        'splitTunnelApps': ?splitTunnelApps,
       });
     } catch (_) {
       // Widget sync is best-effort (no-op in unit tests without native host).
@@ -233,6 +276,8 @@ class AndroidXrayCore implements ProxyCore {
     required int metricsPort,
     int? apiPort,
     String serverName = 'Rentgen',
+    String? splitTunnelMode,
+    List<String>? splitTunnelApps,
   }) async {
     if (_running) await stop();
     final copy = (jsonDecode(jsonEncode(config)) as Map).cast<String, dynamic>();
@@ -265,6 +310,8 @@ class AndroidXrayCore implements ProxyCore {
       await _channel.invokeMethod<void>('start', {
         'config': jsonEncode(copy),
         'serverName': serverName,
+        'splitTunnelMode': ?splitTunnelMode,
+        'splitTunnelApps': ?splitTunnelApps,
       });
     } on PlatformException catch (e) {
       throw CoreStartException(e.message ?? 'Android VPN failed to start');

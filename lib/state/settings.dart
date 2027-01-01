@@ -63,6 +63,16 @@ enum RuleMatchType {
   final String label;
 }
 
+/// Android per-app VPN split tunneling mode.
+enum SplitTunnelMode {
+  all('All apps'),
+  bypass('Bypass selected'),
+  only('Only selected');
+
+  const SplitTunnelMode(this.label);
+  final String label;
+}
+
 /// User-defined routing rule applied ahead of default / catch-all rules.
 class CustomRule {
   const CustomRule({
@@ -155,6 +165,9 @@ class SettingsStore extends ChangeNotifier {
   bool sniffingRouteOnly = false;
   List<CustomRule> customRules = const [];
   int get customRuleCount => customRules.where((r) => r.enabled).length;
+
+  SplitTunnelMode splitTunnelMode = SplitTunnelMode.all;
+  List<String> splitTunnelApps = const [];
 
   String remoteDns = 'https://1.1.1.1/dns-query';
   String directDns = 'localhost';
@@ -263,6 +276,20 @@ class SettingsStore extends ChangeNotifier {
         }
       } catch (_) {}
     }
+    splitTunnelMode = pick(
+      SplitTunnelMode.values,
+      'splitTunnelMode',
+      splitTunnelMode,
+    );
+    final rawSplitApps = p.getStringList('splitTunnelApps');
+    if (rawSplitApps != null) {
+      splitTunnelApps = rawSplitApps
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort();
+    }
     remoteDns = p.getString('remoteDns') ?? remoteDns;
     directDns = p.getString('directDns') ?? directDns;
     fakeDns = p.getBool('fakeDns') ?? fakeDns;
@@ -329,6 +356,8 @@ class SettingsStore extends ChangeNotifier {
         'customRules',
         jsonEncode([for (final r in customRules) r.toJson()]),
       )
+      ..setString('splitTunnelMode', splitTunnelMode.name)
+      ..setStringList('splitTunnelApps', splitTunnelApps)
       ..setString('remoteDns', remoteDns)
       ..setString('directDns', directDns)
       ..setBool('fakeDns', fakeDns)

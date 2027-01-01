@@ -3,6 +3,7 @@ package dev.rentgen.rentgen
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
@@ -103,6 +104,16 @@ class MainActivity : FlutterActivity() {
             "start" -> {
                 val config = call.argument<String>("config")
                 val serverName = call.argument<String>("serverName") ?: "Rentgen"
+                val splitMode = call.argument<String>("splitTunnelMode")
+                @Suppress("UNCHECKED_CAST")
+                val splitApps = call.argument<List<String>>("splitTunnelApps")
+                if (splitMode != null || splitApps != null) {
+                    RentgenWidgetStore.saveSplitTunnel(
+                        applicationContext,
+                        splitMode ?: "all",
+                        splitApps ?: emptyList(),
+                    )
+                }
                 if (config.isNullOrEmpty()) {
                     result.error("INVALID_CONFIG", "Missing Xray config JSON", null)
                     return
@@ -153,6 +164,9 @@ class MainActivity : FlutterActivity() {
                 val serversJson = call.argument<String>("serversJson")
                 @Suppress("UNCHECKED_CAST")
                 val configs = call.argument<Map<String, String>>("configs")
+                val splitMode = call.argument<String>("splitTunnelMode")
+                @Suppress("UNCHECKED_CAST")
+                val splitApps = call.argument<List<String>>("splitTunnelApps")
                 executor.execute {
                     RentgenWidgetStore.saveFromFlutter(
                         context = applicationContext,
@@ -166,10 +180,54 @@ class MainActivity : FlutterActivity() {
                         coreSummary = coreSummary,
                         serversJson = serversJson,
                         configs = configs,
+                        splitTunnelMode = splitMode,
+                        splitTunnelApps = splitApps,
                     )
                     mainHandler.post {
                         RentgenWidgetUpdater.updateAll(applicationContext)
                         result.success(null)
+                    }
+                }
+            }
+            "installedApps" -> {
+                executor.execute {
+                    try {
+                        val pm = packageManager
+                        val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+                        val out = ArrayList<Map<String, Any>>(apps.size)
+                        for (info in apps) {
+                            val pkg = info.packageName ?: continue
+                            if (pkg == packageName) continue
+                            val label = try {
+                                pm.getApplicationLabel(info).toString().trim()
+                            } catch (_: Exception) {
+                                pkg
+                            }.ifEmpty { pkg }
+                            val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                                (info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+                            val hasLauncher = pm.getLaunchIntentForPackage(pkg) != null
+                            out.add(
+                                mapOf(
+                                    "packageName" to pkg,
+                                    "label" to label,
+                                    "isSystem" to isSystem,
+                                    "hasLauncher" to hasLauncher,
+                                )
+                            )
+                        }
+                        out.sortWith(
+                            compareBy<Map<String, Any>>(
+                                { (it["isSystem"] as Boolean) && !(it["hasLauncher"] as Boolean) },
+                                { it["isSystem"] as Boolean },
+                                { (it["label"] as String).lowercase() },
+                                { (it["packageName"] as String).lowercase() },
+                            )
+                        )
+                        mainHandler.post { result.success(out) }
+                    } catch (e: Exception) {
+                        mainHandler.post {
+                            result.error("APPS_ERROR", e.message ?: e.toString(), null)
+                        }
                     }
                 }
             }

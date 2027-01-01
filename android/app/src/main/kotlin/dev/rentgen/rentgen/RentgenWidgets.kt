@@ -53,6 +53,8 @@ object RentgenWidgetStore {
     private const val KEY_SERVERS_JSON = "servers_json"
     private const val KEY_PENDING_SELECTED_ID = "pending_selected_id"
     private const val KEY_PENDING_ACTION = "pending_action"
+    private const val KEY_SPLIT_MODE = "split_tunnel_mode"
+    private const val KEY_SPLIT_APPS = "split_tunnel_apps"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -126,6 +128,8 @@ object RentgenWidgetStore {
         coreSummary: String,
         serversJson: String?,
         configs: Map<String, String>?,
+        splitTunnelMode: String? = null,
+        splitTunnelApps: List<String>? = null,
     ) {
         val editor = prefs(context).edit()
             .putString(KEY_STATUS, status)
@@ -138,6 +142,12 @@ object RentgenWidgetStore {
             .putString(KEY_CORE_SUMMARY, coreSummary)
         if (serversJson != null) {
             editor.putString(KEY_SERVERS_JSON, serversJson)
+        }
+        if (splitTunnelMode != null) {
+            editor.putString(KEY_SPLIT_MODE, splitTunnelMode)
+        }
+        if (splitTunnelApps != null) {
+            editor.putStringSet(KEY_SPLIT_APPS, splitTunnelApps.toSet())
         }
         editor.apply()
 
@@ -168,6 +178,20 @@ object RentgenWidgetStore {
         } catch (_: Exception) {
             // Best-effort cache for headless widget starts.
         }
+    }
+
+    fun saveSplitTunnel(context: Context, mode: String, apps: List<String>) {
+        prefs(context).edit()
+            .putString(KEY_SPLIT_MODE, mode)
+            .putStringSet(KEY_SPLIT_APPS, apps.toSet())
+            .apply()
+    }
+
+    fun loadSplitTunnel(context: Context): Pair<String, Set<String>> {
+        val p = prefs(context)
+        val mode = p.getString(KEY_SPLIT_MODE, "all") ?: "all"
+        val apps = p.getStringSet(KEY_SPLIT_APPS, emptySet())?.toSet() ?: emptySet()
+        return Pair(mode, apps)
     }
 
     fun readConfig(context: Context, serverId: String): String? {

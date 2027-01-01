@@ -313,6 +313,19 @@ class AppController extends ChangeNotifier {
 
   int? get corePid => _core.pid;
 
+  /// True on Android where `VpnService.Builder` supports per-app split tunneling.
+  bool get supportsSplitTunneling =>
+      _core is AndroidXrayCore && _core is! IosXrayCore;
+
+  /// Lists installed Android applications for the per-app split tunneling picker.
+  Future<List<InstalledApp>> installedAndroidApps() async {
+    final core = _core;
+    if (core is AndroidXrayCore && core is! IosXrayCore) {
+      return core.installedApps();
+    }
+    return const [];
+  }
+
   /// True on Android 12+ when a Material You wallpaper palette is available.
   bool supportsDynamicColor = false;
 
@@ -511,6 +524,12 @@ class AppController extends ChangeNotifier {
           readyPort: settings.socksPort,
           metricsPort: _metricsPort,
           serverName: server.shortName,
+          splitTunnelMode: supportsSplitTunneling
+              ? settings.splitTunnelMode.name
+              : null,
+          splitTunnelApps: supportsSplitTunneling
+              ? settings.splitTunnelApps
+              : null,
         );
       } else if (settings.mode == ConnectionMode.tun &&
           _tunSessionFactory == null &&
@@ -901,6 +920,8 @@ class AppController extends ChangeNotifier {
     settings.sniffingRouteOnly,
     for (final r in settings.customRules)
       '${r.enabled}:${r.action.name}:${r.matchType.name}:${r.pattern}',
+    settings.splitTunnelMode.name,
+    settings.splitTunnelApps.join(','),
     settings.remoteDns,
     settings.directDns,
     settings.fakeDns,
@@ -1092,6 +1113,8 @@ class AppController extends ChangeNotifier {
       coreSummary: _widgetCoreSummary(_coreActivity),
       serversJson: serversPayload,
       configs: configs,
+      splitTunnelMode: settings.splitTunnelMode.name,
+      splitTunnelApps: settings.splitTunnelApps,
     );
   }
 
