@@ -108,16 +108,27 @@ class _SplitTunnelDialogState extends State<_SplitTunnelDialog> {
   Widget build(BuildContext context) {
     final visible = _filtered();
     final media = MediaQuery.sizeOf(context);
+    final viewInsets = MediaQuery.viewInsetsOf(context);
+    final viewPadding = MediaQuery.viewPaddingOf(context);
+    final availableHeight =
+        media.height - viewInsets.bottom - viewPadding.top - 24;
     final dialogWidth = (media.width - 32).clamp(300.0, 560.0);
-    final dialogHeight = (media.height - 80).clamp(360.0, 640.0);
+    final dialogHeight = availableHeight.clamp(260.0, 640.0);
 
-    return Center(
-      child: Material(
-        color: Colors.transparent,
-        child: SizedBox(
-          width: dialogWidth,
-          height: dialogHeight,
-          child: Glass(
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.only(
+        top: viewPadding.top,
+        bottom: viewInsets.bottom,
+      ),
+      child: Center(
+        child: Material(
+          color: Colors.transparent,
+          child: SizedBox(
+            width: dialogWidth,
+            height: dialogHeight,
+            child: Glass(
             color: AppColors.surfaceCardStrong,
             borderColor: AppColors.outlineStrong,
             padding: const EdgeInsets.all(18),
@@ -313,6 +324,7 @@ class _SplitTunnelDialogState extends State<_SplitTunnelDialog> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
