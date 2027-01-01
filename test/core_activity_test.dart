@@ -604,8 +604,8 @@ void main() {
       expect(find.textContaining('RAM 28.0 MB'), findsOneWidget);
       expect(find.text('12.0 MB'), findsWidgets);
       expect(find.text('2.0 MB'), findsOneWidget);
-      expect(find.text('proxy-3'), findsOneWidget);
-      expect(find.text('84 ms'), findsOneWidget);
+      expect(find.text('proxy-3'), findsWidgets);
+      expect(find.text('84 ms'), findsWidgets);
 
       // Pinning proxy-3 (2nd row, after active proxy-2) triggers overrideBalancer.
       await tester.tap(find.text('Pin').at(1));
@@ -720,4 +720,117 @@ void main() {
       await root.delete(recursive: true);
     }
   });
+
+  testWidgets(
+    'desktop Home renders 3-card dashboard with floating pills and one-click balancer pinning',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      late Directory root;
+      late AppController app;
+      final fakeCore = FakeCore();
+
+      await tester.runAsync(() async {
+        root = await Directory.systemTemp.createTemp('rentgen-home-redesign-');
+        AppPaths.overrideForTests(root);
+        final paths = await AppPaths.get();
+        await paths.coreDir.create(recursive: true);
+        await File(paths.xrayBinary).writeAsString('stub');
+        await Storage(paths.stateFile).flush(
+          StoredState(
+            selectedId: 'auto',
+            servers: [
+              Server(
+                id: 'auto',
+                name: 'AUTO — Multi-Region',
+                kind: ServerKind.json,
+                config: _leastLoadConfig(),
+              ),
+              Server(
+                id: 'fi',
+                name: '🇫🇮 Helsinki',
+                kind: ServerKind.link,
+                pingMs: 41,
+                config: const {'protocol': 'vless', 'settings': {}},
+              ),
+            ],
+          ),
+        );
+        app = AppController(
+          core: fakeCore,
+          settings: SettingsStore(),
+          paths: paths,
+          logs: LogStore(persist: false),
+          enableSystemIntegration: false,
+        );
+        await app.init();
+      });
+
+      tester.view.physicalSize = const Size(1280, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(),
+            home: AppShell(app: app),
+          ),
+        );
+        await tester.pump();
+
+        // While disconnected: floating pills + 3-card dashboard with QUICK SERVERS
+        expect(find.text('Inspect Core'), findsOneWidget);
+        expect(find.text('ACTIVE PROFILE'), findsOneWidget);
+        expect(find.text('2 SERVERS'), findsOneWidget);
+        expect(find.text('LIVE THROUGHPUT'), findsOneWidget);
+        expect(find.text('QUICK SERVERS'), findsOneWidget);
+
+        // Connect and emit live balancer telemetry -> 3rd card switches to BALANCER TARGETS
+        await tester.runAsync(() => app.connect());
+        final meta = CoreConfigMeta.fromConfig(_leastLoadConfig());
+        fakeCore.emitActivity(
+          XrayCore.buildCoreActivity(
+            running: true,
+            meta: meta,
+            balancers: [
+              meta.balancers.first.copyWith(chosenTargets: const ['proxy-2']),
+            ],
+            observations: const {
+              'proxy-2': OutboundObservation(
+                tag: 'proxy-2',
+                alive: true,
+                delayMs: 28,
+              ),
+              'proxy-3': OutboundObservation(
+                tag: 'proxy-3',
+                alive: true,
+                delayMs: 34,
+              ),
+            },
+            outboundTraffic: const {},
+          ),
+        );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(find.text('BALANCER TARGETS'), findsOneWidget);
+        expect(find.text('CLICK TO PIN'), findsOneWidget);
+        expect(find.text('proxy-3'), findsOneWidget);
+
+        // Clicking a balancer node pins it directly from the Home card.
+        await tester.tap(find.text('proxy-3'));
+        await tester.pump();
+        expect(fakeCore.overrides, [('Balancer', 'proxy-3')]);
+      } finally {
+        await tester.runAsync(() => app.disconnect());
+        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() async {
+          await app.shutdown();
+          app.dispose();
+          await root.delete(recursive: true);
+        });
+      }
+    },
+  );
 }

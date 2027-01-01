@@ -8,6 +8,7 @@ import '../../core/system_proxy.dart';
 import '../../models/core_activity.dart';
 import '../../models/server.dart';
 import '../../state/app_controller.dart';
+import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import '../actions.dart';
 import '../map/world_map.dart';
@@ -267,83 +268,231 @@ class _Toolbar extends StatelessWidget {
   final AppController app;
   final VoidCallback? onOpenSettings;
 
+  static String _shortBypass(RoutingPreset p) => switch (p) {
+    RoutingPreset.bypassLanAndCountry => 'LAN & Local',
+    RoutingPreset.bypassLan => 'LAN',
+    RoutingPreset.global => 'Global',
+    RoutingPreset.rulesOnly => 'Custom rules',
+  };
+
   @override
   Widget build(BuildContext context) {
     final watchdogOn = app.settings.watchdogEnabled;
     final watchdogSummary = app.watchdog.snapshot.summary(enabled: watchdogOn);
-    return PageToolbar(
-      title: 'Home',
-      bordered: false,
-      actions: [
-        if (app.testingLatency)
-          PingProgress(
-            completed: app.latencyCompleted,
-            total: app.latencyTotal,
-          ),
-        AppMenu(
-          alignRight: true,
-          minWidth: 210,
-          items: [
-            AppMenuItem(
-              label: watchdogOn ? 'Turn watchdog off' : 'Turn watchdog on',
-              icon: AppIcons.activity,
-              onTap: app.toggleWatchdog,
-            ),
-            AppMenuItem(
-              label: app.watchdog.busy ? 'Checking…' : 'Check now',
-              icon: AppIcons.refresh,
-              onTap: watchdogOn && !app.watchdog.busy
-                  ? app.checkWatchdogNow
-                  : null,
-            ),
-            if (onOpenSettings != null)
-              AppMenuItem(
-                label: 'Watchdog settings…',
-                icon: AppIcons.settings,
-                onTap: onOpenSettings,
-              ),
-          ],
-          builder: (context, open, toggle) => ToolbarButton(
+    final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    final modeValue = isMobile
+        ? (Platform.isIOS ? 'iOS VPN' : 'Android VPN')
+        : app.settings.mode.label;
+
+    final actionWidgets = <Widget>[
+      if (app.testingLatency)
+        PingProgress(
+          completed: app.latencyCompleted,
+          total: app.latencyTotal,
+        ),
+      AppMenu(
+        alignRight: true,
+        minWidth: 210,
+        items: [
+          AppMenuItem(
+            label: watchdogOn ? 'Turn watchdog off' : 'Turn watchdog on',
             icon: AppIcons.activity,
-            tooltip: 'Watchdog · $watchdogSummary',
-            active: watchdogOn || open,
-            onTap: toggle,
+            onTap: app.toggleWatchdog,
+          ),
+          AppMenuItem(
+            label: app.watchdog.busy ? 'Checking…' : 'Check now',
+            icon: AppIcons.refresh,
+            onTap: watchdogOn && !app.watchdog.busy
+                ? app.checkWatchdogNow
+                : null,
+          ),
+          if (onOpenSettings != null)
+            AppMenuItem(
+              label: 'Watchdog settings…',
+              icon: AppIcons.settings,
+              onTap: onOpenSettings,
+            ),
+        ],
+        builder: (context, open, toggle) => ToolbarButton(
+          icon: AppIcons.activity,
+          tooltip: 'Watchdog · $watchdogSummary',
+          active: watchdogOn || open,
+          onTap: toggle,
+        ),
+      ),
+      ToolbarButton(
+        icon: app.testingLatency ? AppIcons.stop : AppIcons.bolt,
+        tooltip: app.testingLatency ? 'Stop ping checks' : 'Test latency',
+        busy: app.stoppingLatency,
+        busyEffect: BusyEffect.pulse,
+        onTap: app.testingLatency
+            ? app.stopLatency
+            : (app.servers.isEmpty ? null : app.testLatency),
+      ),
+      ToolbarButton(
+        icon: AppIcons.refresh,
+        tooltip: 'Update subscriptions',
+        busy: app.updatingSubscriptions,
+        onTap: app.updateSubscriptions,
+      ),
+      if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS))
+        ToolbarButton(
+          icon: AppIcons.copy,
+          tooltip: 'Copy shell proxy export',
+          onTap: () {
+            final cmd = SystemProxy.shellExportCommand(
+              httpPort: app.settings.httpPort,
+              socksPort: app.settings.socksPort,
+            );
+            Clipboard.setData(ClipboardData(text: cmd));
+            showToast(context, 'Copied shell proxy export');
+          },
+        ),
+      ToolbarButton(
+        icon: AppIcons.plus,
+        tooltip: 'Import from clipboard',
+        onTap: () => importFromClipboard(context, app),
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, c) {
+        if (c.maxWidth < 780) {
+          return PageToolbar(
+            title: 'Home',
+            bordered: false,
+            actions: actionWidgets,
+          );
+        }
+        final showBypass = c.maxWidth >= 900;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+          child: Row(
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _FloatingInfoPill(
+                        prefix: 'Mode:',
+                        value: modeValue,
+                        onTap: onOpenSettings,
+                      ),
+                      if (showBypass) ...[
+                        const SizedBox(width: 8),
+                        _FloatingInfoPill(
+                          prefix: 'Bypass:',
+                          value: _shortBypass(app.settings.routingPreset),
+                          onTap: onOpenSettings,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              _FloatingActionPill(
+                label: 'Inspect Core',
+                onTap: () => showCoreActivityDialog(context, app),
+              ),
+              const SizedBox(width: 8),
+              for (var i = 0; i < actionWidgets.length; i++) ...[
+                if (i > 0) const SizedBox(width: 6),
+                actionWidgets[i],
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _FloatingInfoPill extends StatelessWidget {
+  const _FloatingInfoPill({
+    required this.prefix,
+    required this.value,
+    this.onTap,
+  });
+  final String prefix;
+  final String value;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Hoverable(
+      onTap: onTap,
+      builder: (context, hover, _) => Container(
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: hover
+              ? Color.lerp(AppColors.surfaceGlass, Colors.white, 0.05)
+              : AppColors.surfaceGlass,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: hover ? AppColors.outlineStrong : AppColors.outline,
           ),
         ),
-        ToolbarButton(
-          icon: app.testingLatency ? AppIcons.stop : AppIcons.bolt,
-          tooltip: app.testingLatency ? 'Stop ping checks' : 'Test latency',
-          busy: app.stoppingLatency,
-          busyEffect: BusyEffect.pulse,
-          onTap: app.testingLatency
-              ? app.stopLatency
-              : (app.servers.isEmpty ? null : app.testLatency),
-        ),
-        ToolbarButton(
-          icon: AppIcons.refresh,
-          tooltip: 'Update subscriptions',
-          busy: app.updatingSubscriptions,
-          onTap: app.updateSubscriptions,
-        ),
-        if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS))
-          ToolbarButton(
-            icon: AppIcons.copy,
-            tooltip: 'Copy shell proxy export',
-            onTap: () {
-              final cmd = SystemProxy.shellExportCommand(
-                httpPort: app.settings.httpPort,
-                socksPort: app.settings.socksPort,
-              );
-              Clipboard.setData(ClipboardData(text: cmd));
-              showToast(context, 'Copied shell proxy export');
-            },
+        child: Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: '$prefix ',
+                style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+              TextSpan(
+                text: value,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.primary,
+                ),
+              ),
+            ],
           ),
-        ToolbarButton(
-          icon: AppIcons.plus,
-          tooltip: 'Import from clipboard',
-          onTap: () => importFromClipboard(context, app),
         ),
-      ],
+      ),
+    );
+  }
+}
+
+class _FloatingActionPill extends StatelessWidget {
+  const _FloatingActionPill({required this.label, required this.onTap});
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Hoverable(
+      onTap: onTap,
+      builder: (context, hover, _) => Container(
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: hover
+              ? AppColors.primary.withValues(alpha: 0.14)
+              : Colors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: hover
+                ? AppColors.primary.withValues(alpha: 0.4)
+                : AppColors.outline,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: AppColors.onSurface,
+          ),
+        ),
+      ),
     );
   }
 }

@@ -297,6 +297,7 @@ abstract final class AppColors2 {
   static Color get consoleBg => AppColors.active.consoleBg;
   static Color get logTime => AppColors.active.logTime;
   static Color get logModule => AppColors.active.logModule;
+  static const success = Color(0xFF5CD6A5);
   static const warning = Color(0xFFE8C26E);
   static const error = Color(0xFFFFB4AB);
   static Color get switchOff => AppColors.active.switchOff;

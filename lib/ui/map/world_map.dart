@@ -552,7 +552,7 @@ class _FlowOverlayPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2.2
         ..strokeCap = StrokeCap.round
-        ..color = AppColors.onPrimaryContainer.withValues(alpha: t);
+        ..color = AppColors.onPrimaryContainer.withValues(alpha: 0.85 * t);
       const on = 6.0, period = 12.0;
       var d = -period + flow() * period;
       while (d < drawn) {
@@ -560,17 +560,51 @@ class _FlowOverlayPainter extends CustomPainter {
         if (b > a) canvas.drawPath(metric.extractPath(a, b), dash);
         d += period;
       }
+
+      // Glowing packet pulse traveling smoothly along the active tunnel arc
+      // (matching the website's live traffic pulse animation).
+      if (t >= 0.9 && drawn > 8) {
+        final pulsePos = flow() * drawn;
+        final trailStart = math.max(0.0, pulsePos - math.min(36.0, drawn * 0.25));
+        if (pulsePos > trailStart) {
+          canvas.drawPath(
+            metric.extractPath(trailStart, pulsePos),
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 3.2
+              ..strokeCap = StrokeCap.round
+              ..color = AppColors.onPrimaryContainer.withValues(alpha: 0.92 * t)
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+          );
+        }
+        final tangent = metric.getTangentForOffset(pulsePos);
+        if (tangent != null) {
+          canvas.drawCircle(
+            tangent.position,
+            7.5,
+            Paint()
+              ..color = AppColors.primary.withValues(alpha: 0.65 * t)
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+          );
+          canvas.drawCircle(
+            tangent.position,
+            3.6,
+            Paint()..color = AppColors.onPrimaryContainer.withValues(alpha: t),
+          );
+        }
+      }
     }
 
-    if (connecting && pServer != null) {
-      final ph = flow() * 2 % 1;
+    if (pServer != null && (connecting || t >= 0.9)) {
+      final ph = connecting ? (flow() * 2 % 1) : flow();
+      final maxAlpha = connecting ? 0.7 : 0.48 * t;
       canvas.drawCircle(
         pServer,
-        8 + 22 * ph,
+        8 + 20 * ph,
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.5
-          ..color = AppColors.primary.withValues(alpha: 0.7 * (1 - ph)),
+          ..color = AppColors.primary.withValues(alpha: maxAlpha * (1 - ph)),
       );
     }
   }

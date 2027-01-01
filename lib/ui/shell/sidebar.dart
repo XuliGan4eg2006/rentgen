@@ -51,18 +51,18 @@ class Sidebar extends StatelessWidget {
           else
             const SizedBox(height: 8),
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
             child: Row(
               children: [
-                const RentgenLogo(size: 16),
-                const SizedBox(width: 7),
+                const RentgenLogo(size: 22),
+                const SizedBox(width: 10),
                 Text(
-                  'RENTGEN',
+                  'Rentgen',
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 15,
                     fontWeight: FontWeight.w600,
-                    letterSpacing: 0.4,
-                    color: AppColors.sectionLabel,
+                    letterSpacing: -0.2,
+                    color: AppColors.onSurface,
                   ),
                 ),
               ],
@@ -135,16 +135,16 @@ class _NavItem extends StatelessWidget {
       cursor: SystemMouseCursors.basic,
       builder: (context, hover, _) {
         final color = active
-            ? AppColors.onPrimaryContainer
-            : AppColors.onSurfaceVariant;
+            ? AppColors2.onSegmentSelected
+            : AppColors.label;
         return AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          height: 34,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppRadii.nav),
+            borderRadius: BorderRadius.circular(9),
             color: active
-                ? AppColors.primary.withValues(alpha: 0.14)
+                ? AppColors2.segmentSelected
                 : hover
                 ? Colors.white.withValues(alpha: 0.05)
                 : Colors.transparent,
@@ -178,9 +178,10 @@ class _SidebarCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
-        border: Border.all(color: borderColor ?? AppColors.sidebarBorder),
+        color: AppColors.surfaceCard,
+        border: Border.all(color: borderColor ?? AppColors.outline),
         borderRadius: BorderRadius.circular(12),
       ),
       child: child,
@@ -207,9 +208,8 @@ class _StatusCard extends StatelessWidget {
           ConnectionStatus.disconnecting => 'Disconnecting…',
           ConnectionStatus.disconnected => 'Not connected',
         };
-        // Under the server: the session while connected, otherwise what is going on.
         final String? detail = switch (status) {
-          ConnectionStatus.connected => app.sessionLabel,
+          ConnectionStatus.connected => null,
           ConnectionStatus.connecting when app.coreInstallProgress != null =>
             'Downloading Xray-core… ${(app.coreInstallProgress! * 100).round()}%',
           ConnectionStatus.connecting => 'Establishing tunnel…',
@@ -227,18 +227,32 @@ class _StatusCard extends StatelessWidget {
               Row(
                 children: [
                   StatusDot(on: app.isConnected),
-                  const SizedBox(width: 8),
-                  Flexible(
+                  const SizedBox(width: 7),
+                  Expanded(
                     child: Text(
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
+                      style: TextStyle(
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w600,
+                        color: app.isConnected
+                            ? AppColors.primary
+                            : AppColors.onSurface,
                       ),
                     ),
                   ),
+                  if (app.isConnected) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      app.sessionLabel,
+                      style: kMono.copyWith(
+                        fontSize: 11,
+                        color: AppColors.label,
+                        fontFeatures: kTabular,
+                      ),
+                    ),
+                  ],
                 ],
               ),
               const SizedBox(height: 6),
@@ -247,7 +261,19 @@ class _StatusCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 _line(detail),
               ],
-              if (ip != null) ...[const SizedBox(height: 4), _line('IP $ip')],
+              if (ip != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'IP $ip',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: kMono.copyWith(
+                    fontSize: 11,
+                    color: AppColors.onSurfaceVariant,
+                    fontFeatures: kTabular,
+                  ),
+                ),
+              ],
             ],
           ),
         );

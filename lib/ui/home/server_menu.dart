@@ -143,11 +143,13 @@ class _ServerMenuState extends State<ServerMenu>
                   style: TextStyle(fontSize: 12, color: AppColors.label),
                 ),
                 const SizedBox(width: 8),
-                PopupSelect<ServerSort>(
-                  values: ServerSort.values,
-                  selected: widget.sort,
-                  label: (sort) => sort.label,
-                  onChanged: widget.onSortChanged,
+                Flexible(
+                  child: PopupSelect<ServerSort>(
+                    values: ServerSort.values,
+                    selected: widget.sort,
+                    label: (sort) => sort.label,
+                    onChanged: widget.onSortChanged,
+                  ),
                 ),
               ],
             ),
