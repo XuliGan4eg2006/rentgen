@@ -11,6 +11,9 @@ class FakeCore implements ProxyCore {
   final _logs = StreamController<LogEntry>.broadcast();
   final _crashes = StreamController<int>.broadcast();
   bool _running = false;
+  bool failStart = false;
+  int startCount = 0;
+  int stopCount = 0;
   Map<String, dynamic>? lastConfig;
   int? lastApiPort;
   final List<(String balancer, String? target)> overrides = [];
@@ -35,6 +38,8 @@ class FakeCore implements ProxyCore {
     required int metricsPort,
     int? apiPort,
   }) async {
+    startCount++;
+    if (failStart) throw CoreStartException('Simulated start failure');
     _running = true;
     lastConfig = config;
     lastApiPort = apiPort;
@@ -55,6 +60,7 @@ class FakeCore implements ProxyCore {
 
   @override
   Future<void> stop() async {
+    stopCount++;
     _running = false;
     _activity.add(CoreActivity.idle);
   }
@@ -71,4 +77,11 @@ class FakeCore implements ProxyCore {
 
   /// Delivers a core activity snapshot as the real core does.
   void emitActivity(CoreActivity snapshot) => _activity.add(snapshot);
+
+  /// Simulates an unexpected process exit with [code].
+  void emitCrash(int code) {
+    _running = false;
+    _activity.add(CoreActivity.idle);
+    _crashes.add(code);
+  }
 }
