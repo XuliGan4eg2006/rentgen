@@ -61,7 +61,7 @@ class CoreInstaller {
       seeded = true;
     }
 
-    for (final name in ['geoip.dat', 'geosite.dat']) {
+    for (final name in ['geoip.dat', 'geosite.dat', 'wintun.dll']) {
       final src = File('${bundleDir.path}/$name');
       final dst = File('${paths.coreDir.path}/$name');
       if (!src.existsSync()) continue;

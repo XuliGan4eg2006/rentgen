@@ -1,7 +1,7 @@
 # Builds every platform in parallel whenever a Git tag is pushed and publishes
 # a GitHub Release with each installer/package attached as its own asset
-# (individual APKs, Linux .deb/.rpm/.pkg.tar.zst/.tar.gz, macOS universal .zip,
-# iOS .ipa, plus SHA256SUMS.txt).
+# (individual APKs, Linux .deb/.rpm/.pkg.tar.zst/.tar.gz, Windows .exe
+# installer + portable .zip, macOS universal .zip, iOS .ipa, plus SHA256SUMS.txt).
 name: Release
 
 on:
@@ -33,9 +33,13 @@ jobs:
     name: macOS
     uses: ./.github/workflows/macos.yml
 
+  windows:
+    name: Windows
+    uses: ./.github/workflows/windows.yml
+
   publish:
     name: Publish GitHub Release
-    needs: [android, ios, linux, macos]
+    needs: [android, ios, linux, macos, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -68,6 +72,8 @@ jobs:
           test -n "$(find release-assets -maxdepth 1 -name '*.tar.gz' -print -quit)"
           test -n "$(find release-assets -maxdepth 1 -name 'rentgen-macos-*.zip' -print -quit)"
           test -n "$(find release-assets -maxdepth 1 -name 'rentgen-ios-*.ipa' -print -quit)"
+          test -n "$(find release-assets -maxdepth 1 -name 'rentgen-*-windows-x64-setup.exe' -print -quit)"
+          test -n "$(find release-assets -maxdepth 1 -name 'rentgen-*-windows-x64-portable.zip' -print -quit)"
 
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           cat release-assets/SHA256SUMS.txt
@@ -87,6 +93,7 @@ jobs:
           ### Downloads
           - **Android**: \`rentgen-${REF}-arm64-v8a.apk\` (most modern phones), \`armeabi-v7a\`, \`x86_64\`, or \`universal.apk\`
           - **Linux**: \`.deb\` (Ubuntu 22.04+ / Debian 12+), \`.rpm\` (Fedora / RHEL / openSUSE), \`.pkg.tar.zst\` (Arch), or portable \`.tar.gz\`
+          - **Windows**: \`rentgen-${REF}-windows-x64-setup.exe\` (installer) or \`rentgen-${REF}-windows-x64-portable.zip\` (portable, includes \`wintun.dll\`)
           - **macOS**: \`rentgen-macos-${REF}.zip\` (universal Apple Silicon + Intel; ad-hoc signed)
           - **iOS**: \`rentgen-ios-${REF}.ipa\` (unsigned, includes \`PacketTunnel.appex\` for Apple Developer signing / TestFlight / TrollStore)
           - **Checksums**: \`SHA256SUMS.txt\`

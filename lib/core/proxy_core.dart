@@ -137,7 +137,17 @@ class XrayCore implements ProxyCore {
     if (!f.existsSync()) return;
     final pid = int.tryParse(f.readAsStringSync().trim());
     f.deleteSync();
-    if (pid == null || Platform.isWindows) return;
+    if (pid == null) return;
+    if (Platform.isWindows) {
+      try {
+        final r = await Process.run('tasklist', ['/FI', 'PID eq $pid', '/FO', 'CSV', '/NH']);
+        if (r.stdout.toString().toLowerCase().contains('xray.exe')) {
+          await Process.run('taskkill', ['/PID', '$pid', '/F']);
+          _emit(LogLevel.info, 'core', 'stopped leftover Xray-core (PID $pid)');
+        }
+      } catch (_) {}
+      return;
+    }
     final ps = await Process.run('ps', ['-p', '$pid', '-o', 'comm=']);
     if (ps.stdout.toString().trim().endsWith('xray')) {
       Process.killPid(pid);

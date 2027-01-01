@@ -548,6 +548,49 @@ class AppController extends ChangeNotifier {
           metricsPort: _metricsPort,
           apiPort: _apiPort,
         );
+      } else if (settings.mode == ConnectionMode.tun &&
+          _tunSessionFactory == null &&
+          !kIsWeb &&
+          Platform.isWindows) {
+        if (installer != null && !installer!.isInstalled) {
+          await installer!.seedFromBundle();
+        }
+        if (installer != null && !installer!.isInstalled) {
+          logs.log(LogLevel.info, 'core', 'Xray-core not found, downloading…');
+          await installCore();
+          if (!installer!.isInstalled) {
+            throw CoreStartException('Xray-core is not installed');
+          }
+        }
+        final config = buildTunConfig(
+          server,
+          opts,
+          windowsAutoRoute: true,
+        );
+        _activeRunConfig = config;
+        logs.log(
+          LogLevel.info,
+          'tun',
+          'starting Windows TUN (Wintun) for ${server.name} (${server.stack})',
+        );
+        try {
+          await _core.start(
+            config,
+            readyPort: settings.socksPort,
+            metricsPort: _metricsPort,
+            apiPort: _apiPort,
+          );
+        } on CoreStartException catch (e) {
+          final lower = e.message.toLowerCase();
+          if (lower.contains('access is denied') ||
+              lower.contains('privilege') ||
+              lower.contains('wintun')) {
+            throw CoreStartException(
+              'Windows TUN requires Administrator privileges (right-click Rentgen → Run as administrator) or switch to System proxy — ${e.message}',
+            );
+          }
+          rethrow;
+        }
       } else if (settings.mode == ConnectionMode.tun) {
         final config = buildTunConfig(server, opts);
         _activeRunConfig = config;
@@ -853,8 +896,36 @@ class AppController extends ChangeNotifier {
     settings.logLevel,
   ].join('|');
 
-  void _syncLinuxAutostart(bool enabled) {
-    if (!enableSystemIntegration || kIsWeb || !Platform.isLinux) return;
+  void _syncDesktopAutostart(bool enabled) {
+    if (!enableSystemIntegration || kIsWeb) return;
+    if (Platform.isWindows) {
+      const runKey = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
+      final args = enabled
+          ? [
+              'add',
+              runKey,
+              '/v',
+              'Rentgen',
+              '/t',
+              'REG_SZ',
+              '/d',
+              '"${Platform.resolvedExecutable}"',
+              '/f',
+            ]
+          : ['delete', runKey, '/v', 'Rentgen', '/f'];
+      unawaited(
+        Process.run('reg', args).catchError((Object e) {
+          logs.log(
+            LogLevel.warning,
+            'app',
+            'could not update Windows autostart: $e',
+          );
+          return ProcessResult(0, 1, '', '');
+        }),
+      );
+      return;
+    }
+    if (!Platform.isLinux) return;
     final home = Platform.environment['HOME'];
     if (home == null || home.isEmpty) return;
     final configHome =
@@ -885,7 +956,7 @@ class AppController extends ChangeNotifier {
   void _onSettingsChanged() {
     if (settings.launchAtLogin != _lastLaunchAtLogin) {
       _lastLaunchAtLogin = settings.launchAtLogin;
-      _syncLinuxAutostart(settings.launchAtLogin);
+      _syncDesktopAutostart(settings.launchAtLogin);
     }
     final wasWatchdogEnabled = _lastWatchdogEnabled;
     _lastWatchdogEnabled = settings.watchdogEnabled;

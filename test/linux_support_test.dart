@@ -23,7 +23,11 @@ void main() {
   });
 
   test('shellExportCommand includes http, https, and socks5h exports', () {
-    final cmd = SystemProxy.shellExportCommand(httpPort: 10809, socksPort: 10808);
+    final cmd = SystemProxy.shellExportCommand(
+      httpPort: 10809,
+      socksPort: 10808,
+      windows: false,
+    );
     expect(cmd, contains('http_proxy=http://127.0.0.1:10809'));
     expect(cmd, contains('https_proxy=http://127.0.0.1:10809'));
     expect(cmd, contains('all_proxy=socks5h://127.0.0.1:10808'));

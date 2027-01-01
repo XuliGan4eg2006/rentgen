@@ -1,8 +1,23 @@
+import 'dart:ffi' as ffi;
 import 'dart:io';
 
-/// Points the OS proxy settings at the local inbounds (macOS and Linux).
+typedef _InternetSetOptionNative = ffi.Int32 Function(
+  ffi.Pointer<ffi.Void> hInternet,
+  ffi.Uint32 dwOption,
+  ffi.Pointer<ffi.Void> lpBuffer,
+  ffi.Uint32 dwBufferLength,
+);
+typedef _InternetSetOptionDart = int Function(
+  ffi.Pointer<ffi.Void> hInternet,
+  int dwOption,
+  ffi.Pointer<ffi.Void> lpBuffer,
+  int dwBufferLength,
+);
+
+/// Points the OS proxy settings at the local inbounds (macOS, Linux, Windows).
 class SystemProxy {
-  static bool get supported => Platform.isMacOS || Platform.isLinux;
+  static bool get supported =>
+      Platform.isMacOS || Platform.isLinux || Platform.isWindows;
 
   /// Local and private addresses excluded from the system proxy so localhost
   /// dev servers, mDNS/Bonjour and LAN hosts bypass Xray cleanly.
@@ -22,14 +37,27 @@ class SystemProxy {
     List<String> hosts = defaultBypassDomains,
   ]) => '[${hosts.map((h) => "'$h'").join(', ')}]';
 
+  /// Semicolon-separated WinINet `ProxyOverride` string for Windows Registry.
+  static const windowsBypassList =
+      'localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;'
+      '172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;'
+      '172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;169.254.*;*.local;<local>';
+
   /// Shell command exporting local HTTP/HTTPS/SOCKS proxy variables for CLI tools.
   static String shellExportCommand({
     required int httpPort,
     required int socksPort,
-  }) =>
-      'export http_proxy=http://127.0.0.1:$httpPort '
-      'https_proxy=http://127.0.0.1:$httpPort '
-      'all_proxy=socks5h://127.0.0.1:$socksPort';
+    bool? windows,
+  }) {
+    if (windows ?? Platform.isWindows) {
+      return '\$env:HTTP_PROXY="http://127.0.0.1:$httpPort"; '
+          '\$env:HTTPS_PROXY="http://127.0.0.1:$httpPort"; '
+          '\$env:ALL_PROXY="socks5h://127.0.0.1:$socksPort"';
+    }
+    return 'export http_proxy=http://127.0.0.1:$httpPort '
+        'https_proxy=http://127.0.0.1:$httpPort '
+        'all_proxy=socks5h://127.0.0.1:$socksPort';
+  }
 
   // ------------------------------------------------------------------ macOS
 
@@ -274,6 +302,111 @@ class SystemProxy {
     return false;
   }
 
+  // ---------------------------------------------------------------- Windows
+
+  static const _winInternetSettingsKey =
+      r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+
+  /// Notifies WinINet (Chrome, Edge, Electron, WinHTTP, etc.) that proxy
+  /// registry settings changed without spawning a shell window.
+  static void _notifyWindowsProxyChanged() {
+    if (!Platform.isWindows) return;
+    try {
+      final wininet = ffi.DynamicLibrary.open('wininet.dll');
+      final setOption = wininet
+          .lookupFunction<_InternetSetOptionNative, _InternetSetOptionDart>(
+            'InternetSetOptionW',
+          );
+      const internetOptionSettingsChanged = 39;
+      const internetOptionRefresh = 37;
+      setOption(ffi.nullptr, internetOptionSettingsChanged, ffi.nullptr, 0);
+      setOption(ffi.nullptr, internetOptionRefresh, ffi.nullptr, 0);
+    } catch (_) {}
+  }
+
+  static Future<List<String>> _windowsEnable({
+    required int httpPort,
+  }) async {
+    final results = await Future.wait([
+      _runCommand('reg', [
+        'add',
+        _winInternetSettingsKey,
+        '/v',
+        'ProxyEnable',
+        '/t',
+        'REG_DWORD',
+        '/d',
+        '1',
+        '/f',
+      ]),
+      _runCommand('reg', [
+        'add',
+        _winInternetSettingsKey,
+        '/v',
+        'ProxyServer',
+        '/t',
+        'REG_SZ',
+        '/d',
+        '127.0.0.1:$httpPort',
+        '/f',
+      ]),
+      _runCommand('reg', [
+        'add',
+        _winInternetSettingsKey,
+        '/v',
+        'ProxyOverride',
+        '/t',
+        'REG_SZ',
+        '/d',
+        windowsBypassList,
+        '/f',
+      ]),
+    ]);
+    _notifyWindowsProxyChanged();
+    return results.whereType<String>().toList();
+  }
+
+  static Future<List<String>> _windowsDisable() async {
+    final err = await _runCommand('reg', [
+      'add',
+      _winInternetSettingsKey,
+      '/v',
+      'ProxyEnable',
+      '/t',
+      'REG_DWORD',
+      '/d',
+      '0',
+      '/f',
+    ]);
+    _notifyWindowsProxyChanged();
+    return [?err];
+  }
+
+  static Future<bool> _windowsIsPointingAt(int httpPort) async {
+    try {
+      final enabled = await Process.run('reg', [
+        'query',
+        _winInternetSettingsKey,
+        '/v',
+        'ProxyEnable',
+      ]);
+      if (enabled.exitCode != 0 ||
+          !enabled.stdout.toString().toLowerCase().contains('0x1')) {
+        return false;
+      }
+      final server = await Process.run('reg', [
+        'query',
+        _winInternetSettingsKey,
+        '/v',
+        'ProxyServer',
+      ]);
+      return server.exitCode == 0 &&
+          server.stdout.toString().contains('127.0.0.1:$httpPort');
+    } catch (_) {
+      return false;
+    }
+  }
+
   // ------------------------------------------------------------------ public
 
   /// Enables HTTP, HTTPS and SOCKS proxies (plus local bypass domains) on
@@ -282,6 +415,9 @@ class SystemProxy {
     required int httpPort,
     required int socksPort,
   }) async {
+    if (Platform.isWindows) {
+      return _windowsEnable(httpPort: httpPort);
+    }
     if (Platform.isLinux) {
       return _linuxEnable(httpPort: httpPort, socksPort: socksPort);
     }
@@ -302,6 +438,7 @@ class SystemProxy {
 
   /// Turns the OS proxies off again.
   static Future<List<String>> disable() async {
+    if (Platform.isWindows) return _windowsDisable();
     if (Platform.isLinux) return _linuxDisable();
     if (!Platform.isMacOS) return const [];
     final services = await _macHardwareServices();
@@ -317,6 +454,7 @@ class SystemProxy {
 
   /// True if the OS proxy still points at our local HTTP port (e.g. after a crash).
   static Future<bool> isPointingAt(int httpPort) async {
+    if (Platform.isWindows) return _windowsIsPointingAt(httpPort);
     if (Platform.isLinux) return _linuxIsPointingAt(httpPort);
     if (!Platform.isMacOS) return false;
     final services = await _macHardwareServices();

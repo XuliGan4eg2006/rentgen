@@ -86,6 +86,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'TUN mode needs CAP_NET_ADMIN — click Grant caps or connect to enter your password',
           );
         }
+      } else if (!kIsWeb && Platform.isWindows) {
+        showToast(
+          context,
+          'Windows TUN uses Wintun — run Rentgen as Administrator to create the TUN adapter',
+        );
       } else {
         showToast(
           context,

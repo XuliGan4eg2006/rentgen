@@ -19,6 +19,9 @@ import zipfile
 from pathlib import Path
 
 USER_AGENT = "rentgen-ci/1.0"
+WINTUN_VERSION = "0.14.1"
+WINTUN_URL = f"https://www.wintun.net/builds/wintun-{WINTUN_VERSION}.zip"
+WINTUN_SHA256 = "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
 
 
 def read_pinned_version(repo_root: Path) -> str:
@@ -153,6 +156,28 @@ def install_geo_assets(version: str, out_dir: Path, force: bool) -> None:
             print(f"Installed {name} ({len(data) / (1024 * 1024):.2f} MiB) -> {dest}")
 
 
+def install_wintun_dll(arch: str, out_dir: Path, force: bool) -> None:
+    dest = out_dir / "wintun.dll"
+    if not force and dest.is_file():
+        print(f"wintun.dll already present in {out_dir}")
+        return
+
+    wintun_arch = {"x64": "amd64", "amd64": "amd64", "arm64": "arm64"}[arch]
+    raw = fetch_bytes(WINTUN_URL)
+    verify_sha256(raw, WINTUN_SHA256, f"wintun-{WINTUN_VERSION}.zip")
+
+    member = f"wintun/bin/{wintun_arch}/wintun.dll"
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        if member not in zf.namelist():
+            raise RuntimeError(f"{member} missing from {WINTUN_URL}")
+        data = zf.read(member)
+        dest.write_bytes(data)
+        print(
+            f"Installed wintun.dll ({wintun_arch}, {len(data) / 1024:.1f} KiB) -> {dest}",
+            flush=True,
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -184,6 +209,8 @@ def main() -> int:
 
     build_desktop_binary(repo_root, platform=args.platform, arch=arch, out_dir=out_dir)
     install_geo_assets(version, out_dir, force=args.force)
+    if args.platform == "windows":
+        install_wintun_dll(arch, out_dir, force=args.force)
     (out_dir / "VERSION").write_text(f"{version}\n", encoding="utf-8")
     print(f"Bundled Xray-core v{version} ready in {out_dir}")
     return 0

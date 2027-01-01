@@ -117,7 +117,11 @@ void main() {
       '192.168.0.0/16',
     ]));
     expect(
-      SystemProxy.shellExportCommand(httpPort: 10809, socksPort: 10808),
+      SystemProxy.shellExportCommand(
+        httpPort: 10809,
+        socksPort: 10808,
+        windows: false,
+      ),
       'export http_proxy=http://127.0.0.1:10809 '
       'https_proxy=http://127.0.0.1:10809 '
       'all_proxy=socks5h://127.0.0.1:10808',

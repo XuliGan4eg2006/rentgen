@@ -53,12 +53,19 @@ class LogStore extends ChangeNotifier {
 
   void _openFile() {
     if (_customFilePath == null &&
-        (kIsWeb || !(Platform.isMacOS || Platform.isLinux))) {
+        (kIsWeb ||
+            !(Platform.isMacOS || Platform.isLinux || Platform.isWindows))) {
       return;
     }
     String path;
     if (_customFilePath != null) {
       path = _customFilePath;
+    } else if (Platform.isWindows) {
+      final base =
+          Platform.environment['LOCALAPPDATA'] ??
+          Platform.environment['APPDATA'];
+      if (base == null || base.isEmpty) return;
+      path = '$base\\Rentgen\\core.log';
     } else {
       final home = Platform.environment['HOME'];
       if (home == null) return;

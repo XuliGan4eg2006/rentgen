@@ -72,7 +72,12 @@ class _LogsScreenState extends State<LogsScreen> {
       return;
     }
     try {
-      await Process.run(Platform.isMacOS ? 'open' : 'xdg-open', [dir]);
+      final cmd = Platform.isWindows
+          ? 'explorer'
+          : Platform.isMacOS
+          ? 'open'
+          : 'xdg-open';
+      await Process.run(cmd, [dir]);
     } catch (_) {
       if (mounted) showToast(context, 'Could not open $dir');
     }

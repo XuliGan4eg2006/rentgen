@@ -253,17 +253,22 @@ Map<String, dynamic> buildRunConfig(Server server, BuildOptions o) {
 }
 
 /// Produces the config passed to TUN backends:
-/// - On Android/iOS/macOS (`linuxAutoRoute: false`), the OS VPN extension
-///   configures the TUN interface IP/routes natively and hands the fd to Xray.
+/// - On Android/iOS/macOS (`linuxAutoRoute: false`, `windowsAutoRoute: false`),
+///   the OS VPN extension configures the TUN interface IP/routes natively and
+///   hands the fd to Xray.
 /// - On Linux desktop (`linuxAutoRoute: true`), Xray-core creates `rentgen0`,
 ///   assigns `gateway`, installs split-default routes (`0.0.0.0/1`,
 ///   `128.0.0.0/1`) so every app routes into TUN without overriding the
 ///   physical `0.0.0.0/0` route, and sets `autoOutboundsInterface: "auto"` to
 ///   bind Xray's own sockets to the physical NIC via `SO_BINDTODEVICE`.
+/// - On Windows desktop (`windowsAutoRoute: true`), Xray-core creates a Wintun
+///   adapter (`Rentgen`), assigns `gateway` + `dns`, installs `0.0.0.0/0`, and
+///   binds its own outbound sockets via `autoOutboundsInterface: "auto"`.
 Map<String, dynamic> buildTunConfig(
   Server server,
   BuildOptions o, {
   bool linuxAutoRoute = false,
+  bool windowsAutoRoute = false,
   bool includeIpv6 = false,
 }) {
   final c = buildRunConfig(server, o);
@@ -282,7 +287,11 @@ Map<String, dynamic> buildTunConfig(
   };
 
   final tunSettings = <String, dynamic>{
-    'name': linuxAutoRoute ? 'rentgen0' : 'tun0',
+    'name': windowsAutoRoute
+        ? 'Rentgen'
+        : linuxAutoRoute
+        ? 'rentgen0'
+        : 'tun0',
     'mtu': 1500,
     if (linuxAutoRoute) ...{
       'gateway': [
@@ -294,6 +303,12 @@ Map<String, dynamic> buildTunConfig(
         '128.0.0.0/1',
         if (includeIpv6) ...['::/1', '8000::/1'],
       ],
+      'autoOutboundsInterface': 'auto',
+    } else if (windowsAutoRoute) ...{
+      'desc': 'Rentgen TUN',
+      'gateway': ['172.19.0.1/30'],
+      'dns': ['1.1.1.1', '8.8.8.8'],
+      'autoSystemRoutingTable': ['0.0.0.0/0'],
       'autoOutboundsInterface': 'auto',
     },
   };

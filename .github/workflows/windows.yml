@@ -1,0 +1,107 @@
+# Builds Windows x64 packages (Inno Setup .exe installer + portable .zip, both
+# bundling pinned Xray-core + wintun.dll + geo assets) on release tags (via
+# release.yml) or by hand from the Actions tab.
+name: Windows
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Keep in step with the Flutter used locally (`flutter --version`).
+  FLUTTER_VERSION: 3.50.1
+
+jobs:
+  build:
+    name: Build for Windows (x64)
+    runs-on: windows-latest
+    timeout-minutes: 35
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: third_party/Xray-core/go.mod
+          cache-dependency-path: third_party/Xray-core/go.sum
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      - name: Build Windows release bundle
+        run: flutter build windows --release
+
+      - name: Bundle pinned Xray-core, wintun.dll, and geo assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bundle = "build\windows\x64\runner\Release"
+          $coreOut = Join-Path $bundle "data\xray-core"
+          python tool/prepare_desktop_core.py --platform windows --arch amd64 --out $coreOut
+          & (Join-Path $coreOut "xray.exe") version
+          if (-not (Test-Path (Join-Path $coreOut "wintun.dll"))) { throw "wintun.dll missing" }
+          if (-not (Test-Path (Join-Path $coreOut "geoip.dat"))) { throw "geoip.dat missing" }
+          if (-not (Test-Path (Join-Path $coreOut "geosite.dat"))) { throw "geosite.dat missing" }
+
+      - name: Package Inno Setup installer (.exe) and portable .zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          $ref = $env:GITHUB_REF_NAME -replace '/', '-'
+          $pubVer = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([^\s+]+)' | Select-Object -First 1).Matches.Groups[1].Value
+          if (-not $pubVer) { $pubVer = "1.0.0" }
+          $bundle = (Resolve-Path "build\windows\x64\runner\Release").Path
+          $dist = (Resolve-Path "dist-windows").Path
+
+          # 1. Portable ZIP
+          $zipPath = Join-Path $dist "rentgen-$ref-windows-x64-portable.zip"
+          Compress-Archive -Path "$bundle\*" -DestinationPath $zipPath -CompressionLevel Optimal -Force
+
+          # 2. Inno Setup .exe installer
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $candidate = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (Test-Path $candidate) { $iscc = $candidate }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc `
+            "/DAppVersion=$pubVer" `
+            "/DSourceDir=$bundle" `
+            "/DOutputDir=$dist" `
+            "/DOutputBaseFilename=rentgen-$ref-windows-x64-setup" `
+            "windows\packaging\rentgen.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+
+          Get-ChildItem dist-windows | Format-Table Name, Length
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: rentgen-windows-${{ github.ref_name }}
+          path: dist-windows/*
+          if-no-files-found: error
