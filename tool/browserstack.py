@@ -571,20 +571,34 @@ class AppiumSessionClient:
         return self._rest.request_json("POST", f"/session/{session_id}/actions", payload)
 
     def swipe(
-        self, session_id: str, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 350
+        self,
+        session_id: str,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        duration_ms: int = 350,
+        hold_ms: int = 0,
     ) -> Any:
+        actions: list[dict[str, Any]] = [
+            {"type": "pointerMove", "duration": 0, "x": x1, "y": y1},
+            {"type": "pointerDown", "button": 0},
+        ]
+        if hold_ms > 0:
+            actions.append({"type": "pause", "duration": hold_ms})
+        actions.extend(
+            [
+                {"type": "pointerMove", "duration": duration_ms, "x": x2, "y": y2},
+                {"type": "pointerUp", "button": 0},
+            ]
+        )
         payload = {
             "actions": [
                 {
                     "type": "pointer",
                     "id": "finger1",
                     "parameters": {"pointerType": "touch"},
-                    "actions": [
-                        {"type": "pointerMove", "duration": 0, "x": x1, "y": y1},
-                        {"type": "pointerDown", "button": 0},
-                        {"type": "pointerMove", "duration": duration_ms, "x": x2, "y": y2},
-                        {"type": "pointerUp", "button": 0},
-                    ],
+                    "actions": actions,
                 }
             ]
         }
@@ -757,7 +771,9 @@ def cmd_device_tap(args: argparse.Namespace) -> int:
 
 def cmd_device_swipe(args: argparse.Namespace) -> int:
     sid = _load_session_id(args)
-    _make_appium_client(args).swipe(sid, args.x1, args.y1, args.x2, args.y2, args.ms)
+    _make_appium_client(args).swipe(
+        sid, args.x1, args.y1, args.x2, args.y2, args.ms, hold_ms=args.hold
+    )
     print(f"Swiped ({args.x1}, {args.y1}) -> ({args.x2}, {args.y2})")
     return 0
 
@@ -1134,6 +1150,7 @@ def build_parser() -> argparse.ArgumentParser:
     d_swipe.add_argument("x2", type=int)
     d_swipe.add_argument("y2", type=int)
     d_swipe.add_argument("--ms", type=int, default=350)
+    d_swipe.add_argument("--hold", type=int, default=0, help="Long-press duration before moving (ms)")
     d_swipe.set_defaults(func=cmd_device_swipe)
 
     d_type = dsub.add_parser("type", help="Type text into focused input")
