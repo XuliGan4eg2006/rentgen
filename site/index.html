@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rentgen — Transparent Cross-Platform GUI for Xray-core</title>
+  <meta
+    name="description"
+    content="Rentgen is a fast, transparent cross-platform Xray-core client for Windows, macOS, Linux, Android, and iOS with live balancer telemetry, watchdog failover, and native TUN VPN."
+  />
+  <link rel="icon" type="image/png" href="assets/favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <canvas id="ambient-map" class="ambient-map" aria-hidden="true"></canvas>
+
+  <div class="page-wrap">
+    <!-- Navbar -->
+    <header class="nav">
+      <div class="container nav-inner">
+        <a class="brand" href="#">
+          <img src="assets/icon.png" alt="Rentgen icon" />
+          <span>Rentgen</span>
+          <span class="brand-tag">Xray v26.12.31</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#features">Features</a>
+          <a href="#transparency">Core Inspector</a>
+          <a href="#platforms">Platforms</a>
+          <a href="#download">Download</a>
+        </nav>
+
+        <div class="nav-actions">
+          <a
+            class="btn btn-glass"
+            href="https://github.com/XuliGan4eg2006/rentgen"
+            target="_blank"
+            rel="noopener"
+          >
+            GitHub
+          </a>
+          <a class="btn btn-primary" href="#download">Download</a>
+        </div>
+      </div>
+    </header>
+
+    <!-- Hero + Interactive App Preview -->
+    <main>
+      <section class="hero">
+        <div class="container">
+          <div class="eyebrow">
+            <span class="pulse-dot"></span>
+            <span>X-ray vision into your Xray-core tunnel</span>
+          </div>
+
+          <h1>See everything <span>Xray-core</span> is doing in real time.</h1>
+
+          <p class="hero-sub">
+            Rentgen is a fast, native cross-platform GUI for Xray-core. Inspect live balancer picks,
+            observatory probes, per-outbound speeds, and routing decisions — with automatic watchdog
+            failover and native TUN VPN across desktop and mobile.
+          </p>
+
+          <div class="hero-cta">
+            <a class="btn btn-primary btn-lg" href="#download">Download Rentgen</a>
+            <a
+              class="btn btn-glass btn-lg"
+              href="https://github.com/XuliGan4eg2006/rentgen"
+              target="_blank"
+              rel="noopener"
+            >
+              View on GitHub
+            </a>
+          </div>
+
+          <div class="platform-pills">
+            <span class="pill"><strong>Windows</strong> .exe &amp; .zip</span>
+            <span class="pill"><strong>macOS</strong> Universal</span>
+            <span class="pill"><strong>Linux</strong> .deb / .rpm / Arch</span>
+            <span class="pill"><strong>Android</strong> 120 Hz + Widgets</span>
+            <span class="pill"><strong>iOS</strong> NetworkExtension</span>
+          </div>
+
+          <!-- Interactive Rentgen UI Preview -->
+          <div class="app-frame" aria-label="Interactive Rentgen interface preview">
+            <div class="app-titlebar">
+              <div class="traffic-lights" aria-hidden="true">
+                <i></i><i></i><i></i>
+              </div>
+              <span class="mono">Rentgen — Interactive Preview (click Connect or a balancer node)</span>
+              <span class="mono">Xray 26.12.31</span>
+            </div>
+
+            <div class="app-shell">
+              <aside class="app-sidebar">
+                <div class="sb-head">
+                  <img src="assets/icon.png" alt="" />
+                  <span>Rentgen</span>
+                </div>
+
+                <div class="sb-nav">
+                  <button class="sb-item active" type="button">Home</button>
+                  <button class="sb-item" type="button">Servers</button>
+                  <button class="sb-item" type="button">Logs</button>
+                  <button class="sb-item" type="button">Settings</button>
+                </div>
+
+                <div class="sb-status-box">
+                  <div class="sb-card">
+                    <div class="sb-status-row">
+                      <span id="sb-status-badge" class="status-badge">
+                        <span class="status-dot"></span>
+                        <span id="sb-status-text">Connected</span>
+                      </span>
+                      <span id="sb-clock" class="mono" style="color: var(--label);">00:08:32</span>
+                    </div>
+                    <div class="sb-meta">
+                      <span>Exit IP</span>
+                      <span id="sb-exit-ip" class="mono">104.28.212.41 · NL</span>
+                    </div>
+                  </div>
+
+                  <div class="sb-card">
+                    <div class="card-kicker">
+                      <span>Watchdog</span>
+                      <span>Hot-Swap</span>
+                    </div>
+                    <div class="sb-kv">
+                      <span id="sb-wd-chip" class="sb-chip ok mono">Direct 11 ms · Proxy 28 ms</span>
+                    </div>
+                  </div>
+
+                  <div class="sb-card">
+                    <div class="card-kicker">
+                      <span>Core Activity</span>
+                      <span>leastPing</span>
+                    </div>
+                    <div class="sb-kv">
+                      <span id="sb-bal-chip" class="sb-chip mono">nl-ams-01 (28 ms)</span>
+                    </div>
+                  </div>
+                </div>
+              </aside>
+
+              <div class="app-main">
+                <canvas id="preview-map" class="preview-map" aria-hidden="true"></canvas>
+
+                <div class="app-toolbar">
+                  <div class="toolbar-group">
+                    <span class="mode-pill">Mode: <strong>TUN (full VPN)</strong></span>
+                    <span class="mode-pill">Bypass: <strong>LAN &amp; Local</strong></span>
+                  </div>
+                  <div class="toolbar-group">
+                    <a class="tb-btn" href="#transparency">Inspect Core</a>
+                    <a class="tb-btn" href="#download">Get App</a>
+                  </div>
+                </div>
+
+                <div class="app-bottom">
+                  <!-- Server & Connect Card -->
+                  <div class="glass-card">
+                    <div class="card-kicker">
+                      <span>Active Profile</span>
+                      <span class="mono" style="color: var(--ok);">29 servers</span>
+                    </div>
+                    <div class="server-head">
+                      <div id="preview-cc" class="cc-badge">NL</div>
+                      <div style="min-width: 0;">
+                        <div class="server-title">AUTO — Multi-Region</div>
+                        <div id="preview-server-sub" class="server-sub">VLESS · Reality · Balancer (Amsterdam)</div>
+                      </div>
+                    </div>
+                    <button id="preview-connect-btn" class="connect-btn connected" type="button">
+                      Disconnect
+                    </button>
+                  </div>
+
+                  <!-- Live Speed Graph Card -->
+                  <div class="glass-card">
+                    <div class="card-kicker">
+                      <span>Live Throughput</span>
+                      <span class="mono">1s · 60s window</span>
+                    </div>
+                    <div class="speed-row">
+                      <div>
+                        <div style="font-size: 11px; color: var(--label);">Downlink</div>
+                        <div id="preview-down" class="speed-val mono">48.2 <small>MB/s</small></div>
+                      </div>
+                      <div>
+                        <div style="font-size: 11px; color: var(--label);">Uplink</div>
+                        <div id="preview-up" class="speed-val mono">11.4 <small>MB/s</small></div>
+                      </div>
+                    </div>
+                    <svg id="spark-down" class="sparkline" viewBox="0 0 220 46" preserveAspectRatio="none"></svg>
+                    <svg id="spark-up" class="sparkline" viewBox="0 0 220 46" preserveAspectRatio="none" style="height:28px;"></svg>
+                  </div>
+
+                  <!-- Balancer Transparency Card -->
+                  <div class="glass-card">
+                    <div class="card-kicker">
+                      <span>Balancer Targets</span>
+                      <span>Click to pin</span>
+                    </div>
+                    <div class="node-list">
+                      <div class="node-row chosen">
+                        <span class="mono">nl-ams-01 · Amsterdam</span>
+                        <span class="ping-ms mono">28 ms</span>
+                      </div>
+                      <div class="node-row">
+                        <span class="mono">de-fra-04 · Frankfurt</span>
+                        <span class="ping-ms mono">34 ms</span>
+                      </div>
+                      <div class="node-row">
+                        <span class="mono">fi-hel-02 · Helsinki</span>
+                        <span class="ping-ms mono">41 ms</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Features Grid -->
+      <section id="features" class="section">
+        <div class="container">
+          <div class="section-head">
+            <div class="section-kicker">Capabilities</div>
+            <h2>Built for speed, clarity, and zero-friction daily use</h2>
+            <p>
+              No opaque "connected" spinner. Rentgen pairs Xray-core's modern protocol stack with
+              deep live observability and rock-solid failover across every major OS.
+            </p>
+          </div>
+
+          <div class="feature-grid">
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 3"/>
+                </svg>
+              </div>
+              <h3>Live Core Transparency</h3>
+              <p>
+                Inspect active balancer targets, burst observatory probe cycles, per-outbound byte
+                counters, recent route matches, DNS answers, and core memory right under the sidebar
+                or inside the full Inspector dialog.
+              </p>
+              <div class="feature-tags">
+                <span class="ftag">leastPing / leastLoad</span>
+                <span class="ftag">One-Click Pin</span>
+                <span class="ftag">Test Route</span>
+              </div>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                  <path d="M9 12l2 2 4-4"/>
+                </svg>
+              </div>
+              <h3>Watchdog &amp; Hot-Swap Failover</h3>
+              <p>
+                Continuously monitors both your proxied tunnel and direct link. Pre-checks standby
+                servers in the background so a stalled node swaps seamlessly to a verified working
+                config without waiting.
+              </p>
+              <div class="feature-tags">
+                <span class="ftag">Pre-Check Pool</span>
+                <span class="ftag">Direct Link Guard</span>
+                <span class="ftag">Balancer Grace</span>
+              </div>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="2" y="4" width="20" height="16" rx="3"/>
+                  <path d="M6 12h12M12 8l4 4-4 4"/>
+                </svg>
+              </div>
+              <h3>Native TUN VPN &amp; System Proxy</h3>
+              <p>
+                Switch between full-device TUN mode and lightweight System Proxy. Includes one-click
+                rootless Linux TUN capability setup via pkexec, Wintun on Windows, VpnService on
+                Android, and PacketTunnel on Apple devices.
+              </p>
+              <div class="feature-tags">
+                <span class="ftag">Linux pkexec setcap</span>
+                <span class="ftag">Windows Wintun</span>
+                <span class="ftag">Shell Export</span>
+              </div>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+                </svg>
+              </div>
+              <h3>Batched Fast Latency Probing</h3>
+              <p>
+                Probes up to 16 share-link profiles inside a single shared Xray instance on desktop
+                (and batched libXray probes on mobile), sorting servers fastest-first by default with
+                instant cancellation.
+              </p>
+              <div class="feature-tags">
+                <span class="ftag">16-Way Batching</span>
+                <span class="ftag">Auto Sort by Ping</span>
+                <span class="ftag">Xray 26.12+ Ready</span>
+              </div>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M4 6h16M4 12h10M4 18h6"/><circle cx="18" cy="15" r="3"/>
+                </svg>
+              </div>
+              <h3>Custom Routing, AdBlock &amp; FakeDNS</h3>
+              <p>
+                Configure custom domain/IP rules (Proxy, Direct, Block), LAN &amp; local-country
+                bypass presets, AdBlock via geosite, Sniffing Route-Only, FakeDNS, and optional rule
+                injection into JSON subscription profiles.
+              </p>
+              <div class="feature-tags">
+                <span class="ftag">Custom Rules UI</span>
+                <span class="ftag">AdBlock</span>
+                <span class="ftag">JSON Profiles</span>
+              </div>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="6" y="2" width="12" height="20" rx="2.5"/>
+                  <path d="M10 18h4"/>
+                </svg>
+              </div>
+              <h3>Native Mobile &amp; Desktop Polish</h3>
+              <p>
+                120 Hz high-refresh-rate UI on Android, 3 Home Screen widgets (switch, status, and
+                config picker), Quick Settings Tile &amp; App Shortcuts, optional Android 12+ Material
+                You Dynamic Color, and bundled Xray-core everywhere.
+              </p>
+              <div class="feature-tags">
+                <span class="ftag">120 Hz UI</span>
+                <span class="ftag">3 Android Widgets</span>
+                <span class="ftag">Material You</span>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Core Transparency Deep Dive -->
+      <section id="transparency" class="section" style="padding-top: 24px;">
+        <div class="container">
+          <div class="section-head">
+            <div class="section-kicker">Core Inspector</div>
+            <h2>Know which node carries every packet — and take control</h2>
+            <p>
+              Subscriptions with multi-server balancers no longer feel like a black box. Rentgen
+              queries Xray's metrics, observatory, and gRPC RoutingService live.
+            </p>
+          </div>
+
+          <div class="split-panel">
+            <ul class="check-list">
+              <li>
+                <span class="check-mark">1</span>
+                <div>
+                  <strong>Live Balancer &amp; Observatory Telemetry</strong>
+                  <span>
+                    See which server each <code>leastPing</code> or <code>leastLoad</code> balancer
+                    picked, its measured probe RTT, and switch history with timestamps.
+                  </span>
+                </div>
+              </li>
+              <li>
+                <span class="check-mark">2</span>
+                <div>
+                  <strong>One-Click Node Override</strong>
+                  <span>
+                    Pin any balancer to a specific server on the fly via Xray's
+                    <code>RoutingService</code> API without restarting the core, or return to Auto.
+                  </span>
+                </div>
+              </li>
+              <li>
+                <span class="check-mark">3</span>
+                <div>
+                  <strong>Interactive Test Route &amp; Live Log Stream</strong>
+                  <span>
+                    Type any domain or IP to preview which rule and outbound handles it, backed by
+                    rotating on-disk logs and filterable core/access/DNS streams.
+                  </span>
+                </div>
+              </li>
+            </ul>
+
+            <div class="console-card">
+              <div class="console-head">
+                <span class="mono">Core Inspector · Routes, Balancers &amp; DNS</span>
+                <span class="sb-chip ok mono">API :10813 · Metrics :10812</span>
+              </div>
+              <div class="console-body">
+                <div class="log-line"><span class="log-t">19:14:02</span><span class="log-m">tun</span><span>rentgen0 up (172.19.0.1/30 · split-default · SO_BINDTODEVICE)</span></div>
+                <div class="log-line"><span class="log-t">19:14:03</span><span class="log-m">observatory</span><span class="log-hi">probe sweep finished · 27/29 alive · fastest nl-ams-01 (28 ms)</span></div>
+                <div class="log-line"><span class="log-t">19:14:03</span><span class="log-m">balancer</span><span class="log-ok">tier-0 → nl-ams-01 (auto · leastPing)</span></div>
+                <div class="log-line"><span class="log-t">19:14:04</span><span class="log-m">geo</span><span>exit IP 104.28.212.41 · Amsterdam NL</span></div>
+                <div class="log-line"><span class="log-t">19:14:07</span><span class="log-m">access</span><span>tcp:github.com:443 <span class="log-hi">[tun → nl-ams-01]</span></span></div>
+                <div class="log-line"><span class="log-t">19:14:08</span><span class="log-m">access</span><span>tcp:192.168.1.1:80 <span class="log-ok">[tun → direct]</span> (app:bypass-lan-ip)</span></div>
+                <div class="log-line"><span class="log-t">19:14:11</span><span class="log-m">dns</span><span>https://1.1.1.1/dns-query answered api.github.com → 140.82.121.6</span></div>
+                <div class="log-line"><span class="log-t">19:14:32</span><span class="log-m">watchdog</span><span class="log-ok">healthy · direct 11 ms · proxy 28 ms · 4 standby ready</span></div>
+                <div class="log-line"><span class="log-t">19:14:45</span><span class="log-m">balancer</span><span class="log-w">user pinned tier-0 → de-fra-04 (zero-downtime override)</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Platform Highlights -->
+      <section id="platforms" class="section" style="padding-top: 24px;">
+        <div class="container">
+          <div class="section-head">
+            <div class="section-kicker">Every Device</div>
+            <h2>Pinned Xray-core bundled out of the box on all 5 platforms</h2>
+            <p>
+              Every release builds Xray-core directly from the pinned repository submodule alongside
+              matching <code>geoip.dat</code> and <code>geosite.dat</code> assets — ready to connect
+              immediately after install.
+            </p>
+          </div>
+
+          <div class="feature-grid">
+            <article class="feature-card">
+              <h3>Linux Desktop</h3>
+              <p>
+                Native <code>.deb</code> (Ubuntu 22.04+ / Debian 12+), <code>.rpm</code> (Fedora /
+                openSUSE), <code>.pkg.tar.zst</code> (Arch), and portable <code>.tar.gz</code>.
+                GNOME &amp; KDE system proxy plus one-click rootless TUN setup via <code>pkexec</code>.
+              </p>
+            </article>
+            <article class="feature-card">
+              <h3>Windows &amp; macOS</h3>
+              <p>
+                Windows x64 Inno Setup <code>.exe</code> installer &amp; portable <code>.zip</code>
+                with WinINet system proxy and bundled <code>wintun.dll</code>. Universal Apple
+                Silicon + Intel macOS <code>.app</code> with menu bar tray &amp; wake reconnect.
+              </p>
+            </article>
+            <article class="feature-card">
+              <h3>Android &amp; iOS</h3>
+              <p>
+                Android split &amp; universal APKs with embedded <code>libXray</code> VpnService,
+                120 Hz rendering, 3 widgets, Quick Settings Tile, and Material You Dynamic Color.
+                iOS IPA with <code>LibXray.xcframework</code> &amp; <code>PacketTunnel.appex</code>.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Download Hub -->
+      <section id="download" class="section" style="padding-top: 24px;">
+        <div class="container">
+          <div class="section-head">
+            <div class="section-kicker">Get Rentgen</div>
+            <h2>Download the latest release</h2>
+            <p>
+              Each platform installer and APK is published individually on GitHub Releases along
+              with <code>SHA256SUMS.txt</code> checksums.
+            </p>
+          </div>
+
+          <div class="download-box">
+            <div class="download-top">
+              <div class="release-meta">
+                <span id="release-tag" class="release-badge">v0.0.1-alpha · Xray v26.12.31</span>
+                <a
+                  id="release-all-link"
+                  class="btn btn-glass"
+                  style="padding: 6px 12px; font-size: 12.5px;"
+                  href="https://github.com/XuliGan4eg2006/rentgen/releases"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  All releases &amp; checksums →
+                </a>
+              </div>
+
+              <div class="segmented" role="tablist" aria-label="Select platform">
+                <button class="seg-btn" data-platform="windows" type="button">Windows</button>
+                <button class="seg-btn" data-platform="macos" type="button">macOS</button>
+                <button class="seg-btn" data-platform="linux" type="button">Linux</button>
+                <button class="seg-btn" data-platform="android" type="button">Android</button>
+                <button class="seg-btn" data-platform="ios" type="button">iOS</button>
+              </div>
+            </div>
+
+            <div id="dl-grid" class="dl-grid"></div>
+
+            <div class="dl-note">
+              <span id="dl-note-text"></span>
+              <code id="dl-note-cmd"></code>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <div class="container footer-inner">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <img src="assets/icon.png" alt="" width="22" height="22" style="border-radius:6px;" />
+          <span>Rentgen · Built with Flutter &amp; Xray-core</span>
+        </div>
+        <div class="footer-links">
+          <a href="https://github.com/XuliGan4eg2006/rentgen" target="_blank" rel="noopener">Repository</a>
+          <a href="https://github.com/XuliGan4eg2006/rentgen/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/XTLS/Xray-core" target="_blank" rel="noopener">Xray-core</a>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
