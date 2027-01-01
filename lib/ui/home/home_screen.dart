@@ -325,7 +325,7 @@ class _Toolbar extends StatelessWidget {
           busy: app.updatingSubscriptions,
           onTap: app.updateSubscriptions,
         ),
-        if (kIsWeb || !Platform.isAndroid)
+        if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS))
           ToolbarButton(
             icon: AppIcons.copy,
             tooltip: 'Copy shell proxy export',

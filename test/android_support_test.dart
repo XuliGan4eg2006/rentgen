@@ -316,6 +316,96 @@ void main() {
     });
   });
 
+  group('IosXrayCore', () {
+    const iosChannel = MethodChannel('rentgen/ios_vpn');
+    late List<MethodCall> calls;
+    late bool running;
+
+    setUp(() {
+      calls = [];
+      running = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(iosChannel, (call) async {
+            calls.add(call);
+            switch (call.method) {
+              case 'start':
+                running = true;
+                return null;
+              case 'stop':
+                running = false;
+                return null;
+              case 'status':
+                return {'running': running, 'starting': false, 'mode': 'vpn'};
+              case 'logs':
+                return '';
+              case 'xrayVersion':
+                return '26.12.31';
+              case 'pingBatch':
+                return jsonEncode({
+                  'success': true,
+                  'data': {
+                    'results': [
+                      {'success': true, 'delay': 88, 'error': ''},
+                    ],
+                  },
+                });
+              default:
+                return null;
+            }
+          });
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(iosChannel, null);
+    });
+
+    test('uses rentgen/ios_vpn channel, utun0 inbound, and pingBatch', () async {
+      final core = IosXrayCore();
+      expect(core.platformLabel, 'iOS');
+      expect(core.tunName, 'utun0');
+      expect(await core.xrayVersion(), '26.12.31');
+
+      await core.start(
+        {
+          'inbounds': [
+            {'tag': 'socks', 'protocol': 'socks', 'port': 10808, 'listen': '127.0.0.1'},
+          ],
+          'outbounds': [
+            {'tag': 'proxy', 'protocol': 'freedom'},
+          ],
+        },
+        readyPort: 10808,
+        metricsPort: 11111,
+        serverName: 'Tokyo',
+      );
+      expect(core.isRunning, isTrue);
+      expect(await core.isActiveOnSystem(), isTrue);
+
+      final startCall = calls.firstWhere((c) => c.method == 'start');
+      final args = (startCall.arguments as Map).cast<String, dynamic>();
+      final sent = jsonDecode(args['config'] as String) as Map<String, dynamic>;
+      final inbounds = (sent['inbounds'] as List).cast<Map<String, dynamic>>();
+      expect(inbounds.first['protocol'], 'tun');
+      expect((inbounds.first['settings'] as Map)['name'], 'utun0');
+
+      final pings = await core.pingBatch([
+        Server(
+          id: 'ios-1',
+          name: 'Tokyo',
+          kind: ServerKind.link,
+          config: {'protocol': 'freedom'},
+        ),
+      ]);
+      expect(pings, hasLength(1));
+      expect(pings.first.ok, isTrue);
+      expect(pings.first.delayMs, 88);
+
+      await core.stop();
+      expect(core.isRunning, isFalse);
+    });
+  });
+
   group('Material dynamic color', () {
     const warmMonet = {
       'accent1_200': 0xFFFFB787,

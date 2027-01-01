@@ -91,21 +91,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   bool get _isAndroid => !kIsWeb && Platform.isAndroid;
+  bool get _isIOS => !kIsWeb && Platform.isIOS;
+  bool get _isMobile => _isAndroid || _isIOS;
 
   List<_Section> _sections() => [
     _Section('CONNECTION', [
-      if (_isAndroid)
+      if (_isMobile)
         _Row(
           'Mode',
           Text(
-            'Android VPN',
+            _isIOS ? 'iOS VPN' : 'Android VPN',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w500,
               color: AppColors.primary,
             ),
           ),
-          description: 'Routes all device apps through Android VpnService + libXray',
+          description: _isIOS
+              ? 'Routes all device apps through iOS NetworkExtension + libXray'
+              : 'Routes all device apps through Android VpnService + libXray',
         )
       else
         _Row(
@@ -441,7 +445,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onChanged: (v) => s.update((s) => s.allowLan = v),
         ),
       ),
-      if (!_isAndroid)
+      if (!_isMobile)
         _Row(
           'Shell proxy export',
           description: 'Copy http_proxy / https_proxy / all_proxy for terminal tools',
@@ -459,7 +463,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
     ]),
     _Section('CORE', [
-      if (_isAndroid)
+      if (_isMobile)
         _Row(
           'Xray-core',
           Text(
@@ -519,7 +523,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onChanged: (v) => s.update((s) => s.dynamicColor = v),
           ),
         ),
-      if (!_isAndroid) ...[
+      if (!_isMobile) ...[
         _Row(
           'Launch at login',
           AppSwitch(

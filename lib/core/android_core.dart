@@ -24,14 +24,19 @@ class AndroidPingResult {
   final String error;
 }
 
-/// [ProxyCore] backed by Android's foreground `RentgenVpnService` + embedded
-/// `libXray.aar` over the `rentgen/android_vpn` MethodChannel.
+/// [ProxyCore] backed by an embedded mobile `libXray` VPN bridge over a
+/// Flutter [MethodChannel] (`rentgen/android_vpn` on Android, `rentgen/ios_vpn`
+/// on iOS via [IosXrayCore]).
 class AndroidXrayCore implements ProxyCore {
   AndroidXrayCore({
     MethodChannel? channel,
+    this.platformLabel = 'Android',
+    this.tunName = 'tun0',
   }) : _channel = channel ?? const MethodChannel('rentgen/android_vpn');
 
   final MethodChannel _channel;
+  final String platformLabel;
+  final String tunName;
 
   bool _running = false;
   bool _stopping = false;
@@ -240,7 +245,7 @@ class AndroidXrayCore implements ProxyCore {
     inbounds.insert(0, {
       'tag': 'tun',
       'protocol': 'tun',
-      'settings': {'name': 'tun0', 'mtu': 1500},
+      'settings': {'name': tunName, 'mtu': 1500},
       'sniffing': {
         'enabled': true,
         'destOverride': ['http', 'tls', 'quic'],
@@ -774,7 +779,7 @@ class AndroidXrayCore implements ProxyCore {
   @override
   Future<void> overrideBalancer(String balancerTag, String? targetTag) async {
     throw CoreStartException(
-      'Manual balancer pinning is not supported in embedded Android libXray yet',
+      'Manual balancer pinning is not supported in embedded $platformLabel libXray yet',
     );
   }
 
@@ -791,7 +796,7 @@ class AndroidXrayCore implements ProxyCore {
         await _channel.invokeMethod<void>('stop');
       } catch (_) {}
       _running = false;
-      _emitLog(LogLevel.info, 'vpn', 'Android VPN stopped');
+      _emitLog(LogLevel.info, 'vpn', '$platformLabel VPN stopped');
     }
     _resetActivity();
     _activity.add(CoreActivity.idle);
@@ -799,4 +804,15 @@ class AndroidXrayCore implements ProxyCore {
 
   /// Active metrics port when attached.
   int? get metricsPort => _metricsPort;
+}
+
+/// iOS [ProxyCore] backed by `NEPacketTunnelProvider` + embedded
+/// `LibXray.xcframework` over the `rentgen/ios_vpn` MethodChannel.
+class IosXrayCore extends AndroidXrayCore {
+  IosXrayCore({MethodChannel? channel})
+    : super(
+        channel: channel ?? const MethodChannel('rentgen/ios_vpn'),
+        platformLabel: 'iOS',
+        tunName: 'utun0',
+      );
 }

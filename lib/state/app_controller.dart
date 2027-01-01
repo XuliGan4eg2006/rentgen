@@ -52,10 +52,13 @@ class AppController extends ChangeNotifier {
        _core = core ??
            (!kIsWeb && Platform.isAndroid
                ? AndroidXrayCore()
+               : !kIsWeb && Platform.isIOS
+               ? IosXrayCore()
                : XrayCore(paths!)),
        _lookupExitFn = lookupExit,
        _tunSessionFactory = createTunSession,
-       installer = paths == null || (!kIsWeb && Platform.isAndroid)
+       installer = paths == null ||
+               (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
            ? null
            : CoreInstaller(paths),
        _storage = Storage(paths?.stateFile) {
@@ -174,9 +177,11 @@ class AppController extends ChangeNotifier {
 
     if (core is AndroidXrayCore) {
       coreVersion = await core.xrayVersion();
-      final dyn = await core.dynamicColors();
-      AppColors.setDynamicPalette(dyn, enable: settings.dynamicColor);
-      supportsDynamicColor = AppColors.hasDynamicPalette;
+      if (core is! IosXrayCore) {
+        final dyn = await core.dynamicColors();
+        AppColors.setDynamicPalette(dyn, enable: settings.dynamicColor);
+        supportsDynamicColor = AppColors.hasDynamicPalette;
+      }
     } else {
       coreVersion = await installer?.installedVersion();
     }
@@ -191,7 +196,11 @@ class AppController extends ChangeNotifier {
         const Duration(seconds: 1),
         (_) => clockTickNotifier.value++,
       );
-      logs.log(LogLevel.info, 'vpn', 'reattached to active Android VPN');
+      logs.log(
+        LogLevel.info,
+        'vpn',
+        'reattached to active ${core.platformLabel} VPN',
+      );
       notifyListeners();
     } else if (enableSystemIntegration &&
         !kIsWeb &&
@@ -199,7 +208,7 @@ class AppController extends ChangeNotifier {
         settings.mode == ConnectionMode.tun) {
       await _tryRestoreTun();
     }
-    if (core is AndroidXrayCore) {
+    if (core is AndroidXrayCore && core is! IosXrayCore) {
       await syncFromAndroidWidget();
       _scheduleAndroidWidgetSync(includeConfigs: true);
     }
@@ -468,8 +477,8 @@ class AppController extends ChangeNotifier {
         settings: settings,
         metricsPort: _metricsPort,
         apiPort: _apiPort,
-        hasGeoip: installer?.hasGeoip ?? false,
-        hasGeosite: installer?.hasGeosite ?? false,
+        hasGeoip: _core is AndroidXrayCore || (installer?.hasGeoip ?? false),
+        hasGeosite: _core is AndroidXrayCore || (installer?.hasGeosite ?? false),
         localCountry: userGeo?.countryCode,
       );
 
@@ -479,7 +488,7 @@ class AppController extends ChangeNotifier {
         logs.log(
           LogLevel.info,
           'vpn',
-          'starting Android VPN for ${server.name} (${server.stack})',
+          'starting ${_core.platformLabel} VPN for ${server.name} (${server.stack})',
         );
         await _core.start(
           config,
@@ -863,7 +872,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _scheduleAndroidWidgetSync({required bool includeConfigs}) {
-    if (_closing || _core is! AndroidXrayCore) return;
+    if (_closing || _core is! AndroidXrayCore || _core is IosXrayCore) return;
     if (includeConfigs) _widgetSyncNeedsConfigs = true;
     _widgetSyncTimer?.cancel();
     _widgetSyncTimer = Timer(

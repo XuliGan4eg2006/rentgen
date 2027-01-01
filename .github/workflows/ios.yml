@@ -1,0 +1,93 @@
+# Builds iOS IPAs when a tag is pushed, or by hand from the Actions tab.
+#
+# Downloads LibXray.xcframework and geoip/geosite assets inside the runner so
+# the repository stays clean of large binary artifacts.
+#
+# Produces two IPAs:
+# - rentgen-ios-<ref>.ipa: full unsigned IPA containing PacketTunnel.appex
+#   (ready for Apple Developer signing / TestFlight / TrollStore).
+# - rentgen-ios-<ref>-browserstack.ipa: app-only IPA (without PacketTunnel.appex)
+#   so BrowserStack's public-cloud wildcard resigner installs cleanly on real
+#   iOS devices for automated UI and libXray testing.
+name: iOS
+
+on:
+  push:
+    tags: ['*']
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Keep in step with the Flutter used locally (`flutter --version`).
+  FLUTTER_VERSION: 3.50.1
+
+jobs:
+  build:
+    name: Build for iOS
+    runs-on: macos-latest
+    timeout-minutes: 35
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Fetch LibXray.xcframework and geo assets
+        run: python3 tool/prepare_ios_deps.py
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      - name: Build iOS app (unsigned)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package IPAs
+        run: |
+          set -euo pipefail
+          mkdir -p dist-ios
+          ref="${GITHUB_REF_NAME//\//-}"
+          APP="build/ios/iphoneos/Runner.app"
+          test -d "$APP"
+          echo "=== Runner.app contents ==="
+          ls -la "$APP"
+          ls -la "$APP/PlugIns" || true
+          ls -la "$APP/GeoAssets" || true
+
+          # 1. Full IPA (includes PacketTunnel.appex for signed VPN / TrollStore)
+          rm -rf build/ipa-full
+          mkdir -p build/ipa-full/Payload
+          ditto "$APP" build/ipa-full/Payload/Runner.app
+          (cd build/ipa-full && zip -qr "../../dist-ios/rentgen-ios-${ref}.ipa" Payload)
+
+          # 2. BrowserStack-friendly IPA (without nested .appex entitlements so
+          #    public-cloud wildcard resigning always succeeds)
+          rm -rf build/ipa-bs
+          mkdir -p build/ipa-bs/Payload
+          ditto "$APP" build/ipa-bs/Payload/Runner.app
+          rm -rf build/ipa-bs/Payload/Runner.app/PlugIns
+          (cd build/ipa-bs && zip -qr "../../dist-ios/rentgen-ios-${ref}-browserstack.ipa" Payload)
+
+          ls -lh dist-ios
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: rentgen-ios-${{ github.ref_name }}
+          path: dist-ios/*.ipa
+          if-no-files-found: error

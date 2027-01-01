@@ -505,31 +505,33 @@ class AppiumSessionClient:
         app_url: str,
         device_name: str,
         os_version: str,
+        platform: str = "android",
         project: str = "Rentgen",
         build_name: str = "Interactive Debug",
         session_name: str = "Rentgen Device Session",
     ) -> dict[str, Any]:
-        payload = {
-            "capabilities": {
-                "alwaysMatch": {
-                    "platformName": "android",
-                    "appium:automationName": "UiAutomator2",
-                    "appium:deviceName": device_name,
-                    "appium:platformVersion": os_version,
-                    "appium:app": app_url,
-                    "appium:autoGrantPermissions": True,
-                    "bstack:options": {
-                        "projectName": project,
-                        "buildName": build_name,
-                        "sessionName": session_name,
-                        "debug": True,
-                        "deviceLogs": True,
-                        "video": True,
-                        "idleTimeout": 300,
-                    },
-                }
-            }
+        is_ios = platform.lower() == "ios"
+        caps: dict[str, Any] = {
+            "platformName": "ios" if is_ios else "android",
+            "appium:automationName": "XCUITest" if is_ios else "UiAutomator2",
+            "appium:deviceName": device_name,
+            "appium:platformVersion": os_version,
+            "appium:app": app_url,
+            "bstack:options": {
+                "projectName": project,
+                "buildName": build_name,
+                "sessionName": session_name,
+                "debug": True,
+                "deviceLogs": True,
+                "video": True,
+                "idleTimeout": 300,
+            },
         }
+        if is_ios:
+            caps["appium:autoAcceptAlerts"] = True
+        else:
+            caps["appium:autoGrantPermissions"] = True
+        payload = {"capabilities": {"alwaysMatch": caps}}
         res = self._rest.request_json("POST", "/session", payload)
         value = res.get("value") if isinstance(res, dict) else {}
         session_id = (
@@ -700,8 +702,16 @@ def _load_session_id(args: argparse.Namespace) -> str:
 def cmd_device_start(args: argparse.Namespace) -> int:
     rest = make_client(args)
     app_ref = args.app
+    platform = args.platform
+    if platform == "auto":
+        lower_dev = (args.device or "").lower()
+        if str(app_ref).lower().endswith(".ipa") or "iphone" in lower_dev or "ipad" in lower_dev:
+            platform = "ios"
+        else:
+            platform = "android"
+
     if not app_ref.startswith("bs://") and Path(app_ref).is_file():
-        print(f"[browserstack] uploading APK for Appium: {app_ref}", flush=True)
+        print(f"[browserstack] uploading app for Appium: {app_ref}", flush=True)
         uploaded = rest.upload_app(
             Path(app_ref), framework="appium", custom_id=args.custom_id
         )
@@ -711,14 +721,16 @@ def cmd_device_start(args: argparse.Namespace) -> int:
         print(f"[browserstack] app_url = {app_ref}", flush=True)
 
     appium = _make_appium_client(args)
+    os_label = "iOS" if platform == "ios" else "Android"
     print(
-        f"[browserstack] starting live session on {args.device} (Android {args.os_version})...",
+        f"[browserstack] starting live session on {args.device} ({os_label} {args.os_version})...",
         flush=True,
     )
     started = appium.start(
         app_url=app_ref,
         device_name=args.device,
         os_version=args.os_version,
+        platform=platform,
         project=args.project,
         build_name=args.build_name,
         session_name=args.name,
@@ -727,6 +739,7 @@ def cmd_device_start(args: argparse.Namespace) -> int:
     state = {
         "session_id": sid,
         "app_url": app_ref,
+        "platform": platform,
         "device": args.device,
         "os_version": args.os_version,
         "hub_base": appium.hub_base,
@@ -1121,8 +1134,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     dsub = sp_dev_ctrl.add_subparsers(dest="device_cmd", required=True)
 
-    d_start = dsub.add_parser("start", help="Upload APK (if local) and launch live Android device")
-    d_start.add_argument("app", help="Local .apk path or bs:// URL")
+    d_start = dsub.add_parser("start", help="Upload APK/IPA (if local) and launch live device")
+    d_start.add_argument("app", help="Local .apk/.ipa path or bs:// URL")
+    d_start.add_argument("--platform", choices=("auto", "android", "ios"), default="auto")
     d_start.add_argument("--device", default="Google Pixel 8")
     d_start.add_argument("--os-version", default="14.0")
     d_start.add_argument("--project", default="Rentgen")

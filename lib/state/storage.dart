@@ -74,7 +74,9 @@ class Storage {
     });
     final tmp = File('$p.tmp');
     await tmp.writeAsString(data, flush: true);
-    if (!Platform.isWindows) await Process.run('chmod', ['600', tmp.path]);
+    if (!Platform.isWindows && !Platform.isAndroid && !Platform.isIOS) {
+      await Process.run('chmod', ['600', tmp.path]);
+    }
     await tmp.rename(p);
   }
 }

@@ -111,7 +111,7 @@ class _LogsScreenState extends State<LogsScreen> {
                   tooltip: 'Copy all',
                   onTap: _copyAll,
                 ),
-                if (kIsWeb || !Platform.isAndroid)
+                if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS))
                   ToolbarButton(
                     icon: AppIcons.folder,
                     tooltip: 'Open log folder',
