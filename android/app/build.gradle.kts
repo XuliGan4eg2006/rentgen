@@ -28,7 +28,6 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -57,9 +56,6 @@ android {
 
 dependencies {
     implementation(files("libs/libXray.aar"))
-    androidTestImplementation("androidx.test:runner:1.5.2")
-    androidTestImplementation("androidx.test:rules:1.5.2")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
 }
 
 kotlin {
