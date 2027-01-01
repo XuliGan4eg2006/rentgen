@@ -147,12 +147,13 @@ _ParsedProbeUrl _parseProbeUrl(String url) {
   );
 }
 
-List<int> _httpProbeRequest(_ParsedProbeUrl target) => ascii.encode(
-  'GET ${target.path} HTTP/1.1\r\n'
-  'Host: ${target.hostHeader}\r\n'
-  'User-Agent: Rentgen/1.0\r\n'
-  'Connection: close\r\n\r\n',
-);
+List<int> _httpProbeRequest(_ParsedProbeUrl target, {bool keepAlive = false}) =>
+    ascii.encode(
+      'GET ${target.path} HTTP/1.1\r\n'
+      'Host: ${target.hostHeader}\r\n'
+      'User-Agent: Rentgen/1.0\r\n'
+      'Connection: ${keepAlive ? 'keep-alive' : 'close'}\r\n\r\n',
+    );
 
 class _RawSocketChannel {
   _RawSocketChannel(this.socket) {
@@ -241,77 +242,229 @@ class _RawSocketChannel {
     _buffer.removeRange(0, count);
     return out;
   }
+
+  /// Reads bytes until [delimiter] is matched (inclusive), capped at [maxBytes].
+  Future<List<int>> readUntil(List<int> delimiter, {int maxBytes = 16384}) async {
+    var searchFrom = 0;
+    while (true) {
+      final limit = _buffer.length - delimiter.length;
+      for (var i = searchFrom; i <= limit; i++) {
+        var matched = true;
+        for (var j = 0; j < delimiter.length; j++) {
+          if (_buffer[i + j] != delimiter[j]) {
+            matched = false;
+            break;
+          }
+        }
+        if (matched) {
+          final end = i + delimiter.length;
+          final out = _buffer.sublist(0, end);
+          _buffer.removeRange(0, end);
+          return out;
+        }
+      }
+      if (_buffer.length > maxBytes) {
+        throw const FormatException('HTTP response header too large');
+      }
+      searchFrom = limit > 0 ? limit : 0;
+      if (_error != null) throw _error!;
+      if (_closed) throw const SocketException('Proxy closed connection');
+      final w = Completer<void>();
+      _readWaiter = w;
+      await w.future;
+    }
+  }
 }
 
-/// Time a real HTTP/HTTPS request through SOCKS5, up to the first response byte.
-Future<int> socksPing(
-  int port, {
-  Duration timeout = const Duration(seconds: 8),
-  String url = kDefaultProbeUrl,
-  String proxyHost = '127.0.0.1',
+const _crlf = [13, 10];
+const _crlfCrlf = [13, 10, 13, 10];
+const _maxDrainBodyBytes = 65536;
+
+/// Reads an HTTP response from [channel], recording time-to-first-byte on [watch].
+/// When [drainForReuse] is true, drains the headers and body (like Throne /
+/// Go's `http.Client`) so the HTTP/1.1 keep-alive connection can be reused on
+/// the next warm attempt.
+Future<({int ms, bool canReuse})> _readHttpProbeResponse(
+  _RawSocketChannel channel,
+  Stopwatch watch, {
+  required bool drainForReuse,
 }) async {
-  final target = _parseProbeUrl(url);
-  final hostBytes = utf8.encode(target.host);
-  if (hostBytes.length > 255) {
-    throw FormatException('Probe host is too long: ${target.host}');
-  }
-
-  final watch = Stopwatch()..start();
-  final raw = await RawSocket.connect(proxyHost, port, timeout: timeout);
-  final channel = _RawSocketChannel(raw);
-  RawSecureSocket? secure;
-  _RawSocketChannel? secureChannel;
-  var transferred = false;
-
-  Future<int> request() async {
-    await channel.writeAll(const [5, 1, 0]);
-    final greeting = await channel.readExact(2);
-    if (greeting[0] != 5 || greeting[1] != 0) {
-      throw const SocketException('SOCKS handshake rejected');
-    }
-    await channel.writeAll([
-      5,
-      1,
-      0,
-      3,
-      hostBytes.length,
-      ...hostBytes,
-      (target.port >> 8) & 0xff,
-      target.port & 0xff,
-    ]);
-    final reply = await channel.readExact(4);
-    if (reply[0] != 5 || reply[1] != 0) {
-      throw SocketException('SOCKS CONNECT failed (code ${reply[1]})');
-    }
-    final addressLength = switch (reply[3]) {
-      1 => 4,
-      3 => (await channel.readExact(1)).first,
-      4 => 16,
-      _ => throw const SocketException('Invalid SOCKS address'),
-    };
-    await channel.readExact(addressLength + 2);
-
-    final reqBytes = _httpProbeRequest(target);
-    if (target.isHttps) {
-      transferred = true;
-      secure = await RawSecureSocket.secure(
-        raw,
-        subscription: channel.subscription,
-        host: target.host,
-      );
-      secureChannel = _RawSocketChannel(secure!);
-      await secureChannel!.writeAll(reqBytes);
-      await secureChannel!.readExact(1);
-    } else {
-      await channel.writeAll(reqBytes);
-      await channel.readExact(1);
-    }
-    return watch.elapsedMilliseconds.clamp(1, 1 << 30);
-  }
+  final first = await channel.readExact(1);
+  final ms = watch.elapsedMilliseconds.clamp(1, 1 << 30);
+  if (!drainForReuse) return (ms: ms, canReuse: false);
 
   try {
-    return await request().timeout(timeout);
-  } finally {
+    final rest = await channel.readUntil(_crlfCrlf);
+    final headerText = latin1.decode([...first, ...rest]);
+    final lines = headerText.split('\r\n');
+    if (lines.isEmpty) return (ms: ms, canReuse: false);
+
+    final statusMatch = RegExp(
+      r'^HTTP/(\d+\.\d+)\s+(\d{3})',
+    ).firstMatch(lines.first);
+    if (statusMatch == null) return (ms: ms, canReuse: false);
+    final httpVersion = statusMatch.group(1)!;
+    final statusCode = int.parse(statusMatch.group(2)!);
+
+    final headers = <String, String>{};
+    for (var i = 1; i < lines.length; i++) {
+      final line = lines[i];
+      final colon = line.indexOf(':');
+      if (colon <= 0) continue;
+      final key = line.substring(0, colon).trim().toLowerCase();
+      final val = line.substring(colon + 1).trim().toLowerCase();
+      headers[key] = headers.containsKey(key) ? '${headers[key]},$val' : val;
+    }
+
+    final conn = headers['connection'] ?? '';
+    if (conn.contains('close') ||
+        (httpVersion == '1.0' && !conn.contains('keep-alive'))) {
+      return (ms: ms, canReuse: false);
+    }
+
+    // 1xx, 204 No Content, and 304 Not Modified never have a response body.
+    if (statusCode == 204 ||
+        statusCode == 304 ||
+        (statusCode >= 100 && statusCode < 200)) {
+      return (ms: ms, canReuse: true);
+    }
+
+    final te = headers['transfer-encoding'] ?? '';
+    if (te.contains('chunked')) {
+      var drained = 0;
+      while (true) {
+        final sizeLine = latin1.decode(await channel.readUntil(_crlf)).trim();
+        final semi = sizeLine.indexOf(';');
+        final hex = (semi >= 0 ? sizeLine.substring(0, semi) : sizeLine).trim();
+        final chunkSize = int.tryParse(hex, radix: 16);
+        if (chunkSize == null || chunkSize < 0) {
+          return (ms: ms, canReuse: false);
+        }
+        if (chunkSize == 0) {
+          // Consume trailing headers / final CRLF.
+          while (true) {
+            final trailer = await channel.readUntil(_crlf);
+            if (trailer.length == 2) break;
+          }
+          return (ms: ms, canReuse: true);
+        }
+        drained += chunkSize;
+        if (drained > _maxDrainBodyBytes) return (ms: ms, canReuse: false);
+        await channel.readExact(chunkSize + 2); // chunk payload + trailing CRLF
+      }
+    }
+
+    final clHeader = headers['content-length'];
+    if (clHeader != null) {
+      final length = int.tryParse(clHeader.split(',').first.trim());
+      if (length == null || length < 0 || length > _maxDrainBodyBytes) {
+        return (ms: ms, canReuse: false);
+      }
+      if (length > 0) await channel.readExact(length);
+      return (ms: ms, canReuse: true);
+    }
+
+    return (ms: ms, canReuse: false);
+  } catch (_) {
+    // First byte already arrived so the ping itself succeeded; just don't reuse.
+    return (ms: ms, canReuse: false);
+  }
+}
+
+class _SocksHttpSession {
+  _SocksHttpSession._({
+    required this.raw,
+    required this.rawChannel,
+    this.secure,
+    this.secureChannel,
+  });
+
+  final RawSocket raw;
+  final _RawSocketChannel rawChannel;
+  final RawSecureSocket? secure;
+  final _RawSocketChannel? secureChannel;
+
+  _RawSocketChannel get activeChannel => secureChannel ?? rawChannel;
+
+  static Future<_SocksHttpSession> open({
+    required String proxyHost,
+    required int port,
+    required _ParsedProbeUrl target,
+    required List<int> hostBytes,
+    required Duration timeout,
+  }) async {
+    final raw = await RawSocket.connect(proxyHost, port, timeout: timeout);
+    final rawChannel = _RawSocketChannel(raw);
+    RawSecureSocket? secure;
+    _RawSocketChannel? secureChannel;
+    var transferred = false;
+    try {
+      Future<void> handshake() async {
+        await rawChannel.writeAll(const [5, 1, 0]);
+        final greeting = await rawChannel.readExact(2);
+        if (greeting[0] != 5 || greeting[1] != 0) {
+          throw const SocketException('SOCKS handshake rejected');
+        }
+        await rawChannel.writeAll([
+          5,
+          1,
+          0,
+          3,
+          hostBytes.length,
+          ...hostBytes,
+          (target.port >> 8) & 0xff,
+          target.port & 0xff,
+        ]);
+        final reply = await rawChannel.readExact(4);
+        if (reply[0] != 5 || reply[1] != 0) {
+          throw SocketException('SOCKS CONNECT failed (code ${reply[1]})');
+        }
+        final addressLength = switch (reply[3]) {
+          1 => 4,
+          3 => (await rawChannel.readExact(1)).first,
+          4 => 16,
+          _ => throw const SocketException('Invalid SOCKS address'),
+        };
+        await rawChannel.readExact(addressLength + 2);
+
+        if (target.isHttps) {
+          transferred = true;
+          secure = await RawSecureSocket.secure(
+            raw,
+            subscription: rawChannel.subscription,
+            host: target.host,
+          );
+          secureChannel = _RawSocketChannel(secure!);
+        }
+      }
+
+      await handshake().timeout(timeout);
+      return _SocksHttpSession._(
+        raw: raw,
+        rawChannel: rawChannel,
+        secure: secure,
+        secureChannel: secureChannel,
+      );
+    } catch (_) {
+      await secureChannel?.subscription.cancel();
+      final s = secure;
+      if (s != null) {
+        try {
+          s.shutdown(SocketDirection.both);
+        } catch (_) {}
+        await s.close();
+      } else {
+        if (!transferred) await rawChannel.subscription.cancel();
+        try {
+          raw.shutdown(SocketDirection.both);
+        } catch (_) {}
+        await raw.close();
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> close() async {
     await secureChannel?.subscription.cancel();
     if (secure != null) {
       try {
@@ -319,15 +472,106 @@ Future<int> socksPing(
       } catch (_) {}
       await secure!.close();
     } else {
-      if (!transferred) {
-        await channel.subscription.cancel();
-      }
+      await rawChannel.subscription.cancel();
       try {
         raw.shutdown(SocketDirection.both);
       } catch (_) {}
       await raw.close();
     }
   }
+}
+
+/// Times an HTTP/HTTPS probe through SOCKS5, up to the first response byte.
+///
+/// When [attempts] > 1 (default in [LatencyTester]), keeps the HTTP/1.1
+/// connection alive across attempts — matching Throne, Clash, and v2rayN — so
+/// attempt 2+ measures warm single-RTT tunnel latency instead of repeating the
+/// cold TCP + TLS/Reality handshake. Returns the fastest successful attempt.
+Future<int> socksPing(
+  int port, {
+  Duration timeout = const Duration(seconds: 8),
+  String url = kDefaultProbeUrl,
+  String proxyHost = '127.0.0.1',
+  int attempts = 1,
+  bool Function()? isCancelled,
+}) async {
+  final target = _parseProbeUrl(url);
+  final hostBytes = utf8.encode(target.host);
+  if (hostBytes.length > 255) {
+    throw FormatException('Probe host is too long: ${target.host}');
+  }
+  final totalAttempts = attempts < 1 ? 1 : attempts;
+
+  _SocksHttpSession? session;
+  int? best;
+  Object? lastError;
+
+  Future<void> dropSession() async {
+    final s = session;
+    session = null;
+    if (s != null) await s.close();
+  }
+
+  try {
+    for (var i = 0; i < totalAttempts; i++) {
+      if (isCancelled?.call() == true) break;
+      final hasMore = i + 1 < totalAttempts;
+      final reqBytes = _httpProbeRequest(target, keepAlive: hasMore);
+
+      // Warm attempt: reuse the open HTTP/1.1 keep-alive tunnel.
+      if (session != null) {
+        try {
+          final watch = Stopwatch()..start();
+          final result = await () async {
+            await session!.activeChannel.writeAll(reqBytes);
+            return _readHttpProbeResponse(
+              session!.activeChannel,
+              watch,
+              drainForReuse: hasMore,
+            );
+          }().timeout(timeout);
+          if (best == null || result.ms < best) best = result.ms;
+          if (!result.canReuse) await dropSession();
+          continue;
+        } catch (error) {
+          lastError = error;
+          await dropSession();
+          // Fall through to a fresh cold connection for this attempt.
+        }
+      }
+
+      // Cold attempt: establish SOCKS5 (+ TLS) and issue the HTTP request.
+      if (isCancelled?.call() == true) break;
+      try {
+        final watch = Stopwatch()..start();
+        final result = await () async {
+          session = await _SocksHttpSession.open(
+            proxyHost: proxyHost,
+            port: port,
+            target: target,
+            hostBytes: hostBytes,
+            timeout: timeout,
+          );
+          await session!.activeChannel.writeAll(reqBytes);
+          return _readHttpProbeResponse(
+            session!.activeChannel,
+            watch,
+            drainForReuse: hasMore,
+          );
+        }().timeout(timeout);
+        if (best == null || result.ms < best) best = result.ms;
+        if (!result.canReuse) await dropSession();
+      } catch (error) {
+        lastError = error;
+        await dropSession();
+      }
+    }
+  } finally {
+    await dropSession();
+  }
+
+  if (best != null) return best;
+  throw lastError ?? const SocketException('No reply through proxy');
 }
 
 /// Time one direct HTTP/HTTPS request without using any proxy, up to the first response byte.
@@ -482,18 +726,13 @@ class LatencyTester {
               : 'Probe Xray did not start',
         );
       }
-      int? best;
-      Object? lastError;
-      for (var attempt = 0; attempt < attempts && !_closed; attempt++) {
-        try {
-          final ms = await socksPing(port, timeout: timeout, url: url);
-          if (best == null || ms < best) best = ms;
-        } catch (error) {
-          lastError = error;
-        }
-      }
-      if (best == null) throw lastError ?? StateError('No reply through proxy');
-      return best;
+      return await socksPing(
+        port,
+        timeout: timeout,
+        url: url,
+        attempts: attempts,
+        isCancelled: () => _closed,
+      );
     } finally {
       if (process != null) await _stop(process);
       await directory.delete(recursive: true);
@@ -582,28 +821,17 @@ class LatencyTester {
             () async {
               if (_closed) return;
               onStart?.call(entry.server);
-              int? best;
-              Object? lastError;
-              for (var attempt = 0; attempt < attempts && !_closed; attempt++) {
-                try {
-                  final ms = await socksPing(
-                    entry.port,
-                    timeout: timeout,
-                    url: url,
-                  );
-                  if (best == null || ms < best) best = ms;
-                } catch (e) {
-                  lastError = e;
-                }
-              }
-              if (!_closed) {
-                onResult(
-                  entry.server,
-                  best,
-                  best == null
-                      ? (lastError ?? StateError('No reply through proxy'))
-                      : null,
+              try {
+                final ms = await socksPing(
+                  entry.port,
+                  timeout: timeout,
+                  url: url,
+                  attempts: attempts,
+                  isCancelled: () => _closed,
                 );
+                if (!_closed) onResult(entry.server, ms, null);
+              } catch (e) {
+                if (!_closed) onResult(entry.server, null, e);
               }
             },
         ], concurrency: concurrency);

@@ -571,6 +571,7 @@ class ConnectionWatchdog extends ChangeNotifier {
         settings.socksPort,
         timeout: _timeout,
         url: settings.watchdogProxyUrl,
+        attempts: 2,
       );
       return WatchdogProbeResult.ok(ms);
     } catch (error) {

@@ -168,6 +168,132 @@ void main() {
   });
 
   test(
+    'socksPing reuses HTTP/1.1 keep-alive across attempts for warm 1-RTT latency',
+    () async {
+      final server = await ServerSocket.bind('127.0.0.1', 0);
+      var connections = 0;
+      var requests = 0;
+      final receivedHeaders = <String>[];
+
+      server.listen((socket) async {
+        connections++;
+        final input = StreamIterator(socket.expand((bytes) => bytes));
+        Future<List<int>> read(int count) async {
+          final out = <int>[];
+          for (var i = 0; i < count; i++) {
+            if (!await input.moveNext()) throw const SocketException('closed');
+            out.add(input.current);
+          }
+          return out;
+        }
+
+        try {
+          // Simulate slow cold proxy handshake (120 ms) on initial connect only.
+          await read(3);
+          socket.add([5, 0]);
+          await socket.flush();
+          final connect = await read(5);
+          await read(connect[4] + 2);
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          socket.add([5, 0, 0, 1, 127, 0, 0, 1, 0, 80]);
+          await socket.flush();
+
+          // Handle multiple HTTP/1.1 keep-alive requests on the same socket.
+          while (true) {
+            var req = '';
+            while (!req.endsWith('\r\n\r\n')) {
+              req += String.fromCharCode((await read(1)).single);
+            }
+            requests++;
+            receivedHeaders.add(req);
+            if (requests == 1) {
+              // 200 OK with Content-Length body to verify body draining too.
+              socket.add(
+                'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok'
+                    .codeUnits,
+              );
+            } else {
+              socket.add('HTTP/1.1 204 No Content\r\n\r\n'.codeUnits);
+            }
+            await socket.flush();
+            if (req.toLowerCase().contains('connection: close')) break;
+          }
+        } catch (_) {
+          // Expected when client closes socket after final attempt.
+        } finally {
+          socket.destroy();
+          await input.cancel();
+        }
+      });
+
+      try {
+        final ms = await socksPing(server.port, attempts: 2);
+        // Only ONE SOCKS5/TCP connection was opened for 2 HTTP requests, and
+        // the reported latency reflects the warm 1-RTT second request (< 80 ms)
+        // rather than the 120 ms+ cold handshake.
+        expect(connections, 1);
+        expect(requests, 2);
+        expect(receivedHeaders[0].toLowerCase(), contains('connection: keep-alive'));
+        expect(receivedHeaders[1].toLowerCase(), contains('connection: close'));
+        expect(ms, lessThan(80));
+      } finally {
+        await server.close();
+      }
+    },
+  );
+
+  test(
+    'socksPing falls back cleanly to a fresh socket when server closes keep-alive',
+    () async {
+      final server = await ServerSocket.bind('127.0.0.1', 0);
+      var connections = 0;
+
+      server.listen((socket) async {
+        connections++;
+        final input = StreamIterator(socket.expand((bytes) => bytes));
+        Future<List<int>> read(int count) async {
+          final out = <int>[];
+          for (var i = 0; i < count; i++) {
+            if (!await input.moveNext()) throw const SocketException('closed');
+            out.add(input.current);
+          }
+          return out;
+        }
+
+        try {
+          await read(3);
+          socket.add([5, 0]);
+          await socket.flush();
+          final connect = await read(5);
+          await read(connect[4] + 2);
+          socket.add([5, 0, 0, 1, 127, 0, 0, 1, 0, 80]);
+          await socket.flush();
+          var req = '';
+          while (!req.endsWith('\r\n\r\n')) {
+            req += String.fromCharCode((await read(1)).single);
+          }
+          // Explicitly decline keep-alive and close immediately.
+          socket.add(
+            'HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n'.codeUnits,
+          );
+          await socket.flush();
+        } finally {
+          socket.destroy();
+          await input.cancel();
+        }
+      });
+
+      try {
+        final ms = await socksPing(server.port, attempts: 2);
+        expect(ms, greaterThanOrEqualTo(1));
+        expect(connections, 2);
+      } finally {
+        await server.close();
+      }
+    },
+  );
+
+  test(
     'directPing times a direct HTTP response and fails on empty close',
     () async {
       final server = await ServerSocket.bind('127.0.0.1', 0);
