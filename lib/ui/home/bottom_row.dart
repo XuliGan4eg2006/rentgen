@@ -36,16 +36,18 @@ class BottomRow extends StatelessWidget {
         final picker = ServerPicker(app: app);
         final button = ConnectButton(app: app);
 
-        if (c.maxWidth >= 760) {
+        if (c.maxWidth >= 600) {
+          final wide = c.maxWidth >= 760;
+          final gap = wide ? 12.0 : 10.0;
           return IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(width: 260, child: speeds),
-                const SizedBox(width: 12),
+                SizedBox(width: wide ? 260 : 196, child: speeds),
+                SizedBox(width: gap),
                 Expanded(child: picker),
-                const SizedBox(width: 12),
-                SizedBox(width: 220, child: button),
+                SizedBox(width: gap),
+                SizedBox(width: wide ? 220 : 156, child: button),
               ],
             ),
           );

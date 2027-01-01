@@ -8,7 +8,7 @@ import '../widgets/controls.dart';
 import '../widgets/glass.dart';
 import '../widgets/ping.dart';
 
-const _minTableWidth = 600.0;
+const _minTableWidth = 740.0;
 
 /// Column layout shared by the header and rows.
 class _Cols extends StatelessWidget {
@@ -30,7 +30,7 @@ class _Cols extends StatelessWidget {
           SizedBox(width: 26, child: pad(cells[0], l: 12, r: 0)),
           Expanded(flex: 50, child: pad(cells[1])),
           Expanded(flex: 30, child: pad(cells[2])),
-          Expanded(flex: 24, child: pad(cells[3])),
+          Expanded(flex: 28, child: pad(cells[3])),
           Expanded(flex: 30, child: pad(cells[4])),
           Expanded(flex: 50, child: pad(cells[5])),
           SizedBox(width: 100, child: pad(cells[6])),
@@ -74,6 +74,8 @@ class ServerTable extends StatelessWidget {
           alignment: right ? Alignment.centerRight : Alignment.centerLeft,
           child: Text(
             t,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,

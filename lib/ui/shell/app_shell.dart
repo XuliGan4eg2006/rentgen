@@ -22,10 +22,11 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  static const _compactBreakpoint = 720.0;
+  static const _compactWidthBreakpoint = 720.0;
+  static const _compactHeightBreakpoint = 520.0;
   AppSection _section = AppSection.home;
 
-  Widget _page() => ClipRect(
+  Widget _page({required bool compact}) => ClipRect(
     child: AnimatedSwitcher(
       duration: const Duration(milliseconds: 200),
       child: KeyedSubtree(
@@ -33,6 +34,7 @@ class _AppShellState extends State<AppShell> {
         child: switch (_section) {
           AppSection.home => HomeScreen(
             app: widget.app,
+            showMobileStatus: compact,
             onOpenSettings: () => setState(() => _section = AppSection.settings),
           ),
           AppSection.servers => ServersScreen(app: widget.app),
@@ -58,30 +60,35 @@ class _AppShellState extends State<AppShell> {
         autofocus: true,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final compact = constraints.maxWidth < _compactBreakpoint;
+            final compact =
+                constraints.maxWidth < _compactWidthBreakpoint ||
+                constraints.maxHeight < _compactHeightBreakpoint;
             if (!compact) {
               return Scaffold(
-                body: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    ListenableBuilder(
-                      listenable: widget.app,
-                      builder: (context, _) => Sidebar(
-                        section: _section,
-                        app: widget.app,
-                        onSelect: (s) => setState(() => _section = s),
+                body: SafeArea(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ListenableBuilder(
+                        listenable: widget.app,
+                        builder: (context, _) => Sidebar(
+                          section: _section,
+                          app: widget.app,
+                          onSelect: (s) => setState(() => _section = s),
+                        ),
                       ),
-                    ),
-                    Expanded(child: _page()),
-                  ],
+                      Expanded(child: _page(compact: false)),
+                    ],
+                  ),
                 ),
               );
             }
             return Scaffold(
-              body: SafeArea(bottom: false, child: _page()),
+              body: SafeArea(bottom: false, child: _page(compact: true)),
               bottomNavigationBar: _MobileNavBar(
                 key: const Key('mobile-nav'),
                 section: _section,
+                dense: constraints.maxHeight < 480,
                 onSelect: (s) => setState(() => _section = s),
               ),
             );
@@ -97,10 +104,12 @@ class _MobileNavBar extends StatelessWidget {
     super.key,
     required this.section,
     required this.onSelect,
+    this.dense = false,
   });
 
   final AppSection section;
   final ValueChanged<AppSection> onSelect;
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
@@ -112,7 +121,7 @@ class _MobileNavBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 64,
+          height: dense ? 52 : 64,
           child: Row(
             children: [
               for (final s in AppSection.values)

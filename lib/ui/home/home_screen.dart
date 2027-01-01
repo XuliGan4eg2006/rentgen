@@ -22,9 +22,18 @@ import '../widgets/ping.dart';
 import 'bottom_row.dart';
 
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key, required this.app, this.onOpenSettings});
+  const HomeScreen({
+    super.key,
+    required this.app,
+    this.onOpenSettings,
+    this.showMobileStatus,
+  });
   final AppController app;
   final VoidCallback? onOpenSettings;
+
+  /// Explicit override from [AppShell] so tablet portrait (which already shows
+  /// the left [Sidebar]) never duplicates the mobile status card.
+  final bool? showMobileStatus;
 
   @override
   Widget build(BuildContext context) {
@@ -67,28 +76,63 @@ class HomeScreen extends StatelessWidget {
                 Expanded(
                   child: LayoutBuilder(
                     builder: (context, c) {
-                      final compact = c.maxWidth < 720;
+                      final showStatus =
+                          showMobileStatus ?? c.maxWidth < 720;
+                      final compact = showStatus || c.maxWidth < 720;
+                      final short = c.maxHeight < 420;
+                      final pad = EdgeInsets.fromLTRB(
+                        compact ? 16 : 20,
+                        short ? 4 : 8,
+                        compact ? 16 : 20,
+                        short ? 10 : (compact ? 16 : 20),
+                      );
+                      final statusBlock = showStatus
+                          ? _MobileStatusCard(
+                              key: const Key('mobile-status'),
+                              app: app,
+                              dense: short,
+                            )
+                          : null;
+                      final bottomBlock = sel == null
+                          ? _EmptyState(app: app)
+                          : BottomRow(app: app);
+
+                      if (short) {
+                        return SingleChildScrollView(
+                          padding: pad,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              minHeight: (c.maxHeight - pad.vertical).clamp(
+                                0,
+                                double.infinity,
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (statusBlock != null) ...[
+                                  statusBlock,
+                                  const SizedBox(height: 8),
+                                ],
+                                bottomBlock,
+                              ],
+                            ),
+                          ),
+                        );
+                      }
+
                       return Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          compact ? 16 : 20,
-                          8,
-                          compact ? 16 : 20,
-                          compact ? 16 : 20,
-                        ),
+                        padding: pad,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (compact) ...[
-                              _MobileStatusCard(
-                                key: const Key('mobile-status'),
-                                app: app,
-                              ),
+                            if (statusBlock != null) ...[
+                              statusBlock,
                               const SizedBox(height: 12),
                             ],
                             const Spacer(),
-                            sel == null
-                                ? _EmptyState(app: app)
-                                : BottomRow(app: app),
+                            bottomBlock,
                           ],
                         ),
                       );
@@ -305,8 +349,13 @@ class _Toolbar extends StatelessWidget {
 /// Compact status + Xray core activity banner shown at the top of Home on
 /// mobile screens (where the desktop sidebar is replaced by bottom nav).
 class _MobileStatusCard extends StatelessWidget {
-  const _MobileStatusCard({super.key, required this.app});
+  const _MobileStatusCard({
+    super.key,
+    required this.app,
+    this.dense = false,
+  });
   final AppController app;
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
@@ -341,7 +390,10 @@ class _MobileStatusCard extends StatelessWidget {
 
         return Glass(
           color: AppColors.surfaceGlass,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: EdgeInsets.symmetric(
+            horizontal: dense ? 14 : 16,
+            vertical: dense ? 8 : 12,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

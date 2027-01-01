@@ -226,7 +226,10 @@ class _ServersScreenState extends State<ServersScreen> {
             Expanded(
               child: LayoutBuilder(
                 builder: (context, c) {
-                  final compact = c.maxWidth < 680;
+                  final filterWidth = (c.maxWidth >= 820 && details != null)
+                      ? c.maxWidth - 280 - 16 - 40
+                      : c.maxWidth - 40;
+                  final compact = filterWidth < 740;
                   final segWidget = SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Segmented<String>(

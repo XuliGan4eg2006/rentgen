@@ -355,4 +355,111 @@ void main() {
       });
     }
   });
+
+  testWidgets(
+    'phone landscape and tablet portrait/landscape render without overflow or duplicate status',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      late Directory root;
+      late AppController app;
+      await tester.runAsync(() async {
+        root = await Directory.systemTemp.createTemp('rentgen-multi-');
+        AppPaths.overrideForTests(root);
+        final paths = await AppPaths.get();
+        await paths.coreDir.create(recursive: true);
+        await File(paths.xrayBinary).writeAsString('not really xray');
+        await Storage(paths.stateFile).flush(
+          StoredState(
+            selectedId: 'a',
+            subscriptions: [
+              Subscription(
+                id: 's1',
+                name: 'mememe',
+                url: 'https://example.test/sub',
+                updatedAt: DateTime.now(),
+              ),
+            ],
+            servers: [
+              Server(
+                id: 'a',
+                name: 'Amsterdam Fast Node',
+                kind: ServerKind.link,
+                config: {'protocol': 'freedom'},
+                subscriptionId: 's1',
+              ),
+            ],
+          ),
+        );
+        app = AppController(
+          core: FakeCore(),
+          settings: SettingsStore(),
+          paths: paths,
+          logs: LogStore(persist: false),
+          enableSystemIntegration: false,
+        );
+        await app.init();
+      });
+
+      addTearDown(tester.view.reset);
+
+      try {
+        // 1) Compact phone landscape (Galaxy S23: 780x360 dp)
+        tester.view.physicalSize = const Size(780, 360);
+        tester.view.devicePixelRatio = 1;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(),
+            home: AppShell(app: app),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('mobile-nav')), findsOneWidget);
+        expect(find.byType(Sidebar), findsNothing);
+        expect(find.byKey(const Key('mobile-status')), findsOneWidget);
+        expect(find.text('Amsterdam Fast Node'), findsOneWidget);
+        expect(find.text('Connect'), findsOneWidget);
+
+        final nav = find.byKey(const Key('mobile-nav'));
+        for (final label in ['Servers', 'Logs', 'Settings', 'Home']) {
+          await tester.tap(find.descendant(of: nav, matching: find.text(label)));
+          await tester.pumpAndSettle();
+        }
+
+        // 2) Tablet portrait (Galaxy Tab S9: 753x1205 dp): Sidebar shown, no duplicate mobile-status
+        tester.view.physicalSize = const Size(753, 1205);
+        await tester.pumpAndSettle();
+        expect(find.byType(Sidebar), findsOneWidget);
+        expect(find.byKey(const Key('mobile-nav')), findsNothing);
+        expect(find.byKey(const Key('mobile-status')), findsNothing);
+
+        final sidebar = find.byType(Sidebar);
+        for (final label in ['Servers', 'Logs', 'Settings', 'Home']) {
+          await tester.tap(
+            find.descendant(of: sidebar, matching: find.text(label)),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        // 3) Tablet landscape (Galaxy Tab S9: 1205x753 dp)
+        tester.view.physicalSize = const Size(1205, 753);
+        await tester.pumpAndSettle();
+        expect(find.byType(Sidebar), findsOneWidget);
+        expect(find.byKey(const Key('mobile-status')), findsNothing);
+        for (final label in ['Servers', 'Logs', 'Settings', 'Home']) {
+          await tester.tap(
+            find.descendant(of: sidebar, matching: find.text(label)),
+          );
+          await tester.pumpAndSettle();
+        }
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() async {
+          await app.shutdown();
+          app.dispose();
+          await root.delete(recursive: true);
+        });
+      }
+    },
+  );
 }
