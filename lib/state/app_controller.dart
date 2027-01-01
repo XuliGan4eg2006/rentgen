@@ -1305,7 +1305,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     var failed = 0;
     try {
-      const chunkSize = 8;
+      const chunkSize = AndroidXrayCore.maxPingBatchSize;
       for (var i = 0; i < targets.length; i += chunkSize) {
         if (_closing || stoppingLatency) break;
         final chunk = targets.sublist(

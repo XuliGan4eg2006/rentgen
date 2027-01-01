@@ -591,6 +591,38 @@ class AndroidXrayCore implements ProxyCore {
     if (_recentErrors.length > 25) _recentErrors.removeLast();
   }
 
+  /// `libXray`'s `pingBatch` API rejects batches larger than 5 configs.
+  static const int maxPingBatchSize = 5;
+
+  /// Builds one `pingBatch` item `{xrayJson, outboundTag?}` for [server].
+  ///
+  /// `libXray` `pingBatch` reads only `outbounds` (ignoring inbounds/routing)
+  /// and resolves the tested outbound via `outboundTag` -> `"proxy"` -> first.
+  static Map<String, dynamic> buildAndroidPingItem(Server server) {
+    final raw = server.kind == ServerKind.json
+        ? server.config
+        : {
+            'outbounds': [
+              {...server.config, 'tag': server.config['tag'] ?? 'proxy'},
+            ],
+          };
+    final copy = (jsonDecode(jsonEncode(raw)) as Map).cast<String, dynamic>();
+    normalizeXrayConfig(copy);
+    final outbounds = ((copy['outbounds'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) => m.cast<String, dynamic>())
+        .toList();
+    final payload = <String, dynamic>{'outbounds': outbounds};
+    final primaryTag = server.primary['tag']?.toString();
+    final outboundTag = (primaryTag != null && primaryTag.isNotEmpty)
+        ? primaryTag
+        : (server.kind == ServerKind.link ? 'proxy' : null);
+    return {
+      'xrayJson': jsonEncode(payload),
+      'outboundTag': ?outboundTag,
+    };
+  }
+
   /// Runs in-process latency probes on Android via `libXray`'s `pingBatch`
   /// method (required on Android 10+ where spawning child binaries is blocked).
   Future<List<AndroidPingResult>> pingBatch(
@@ -599,22 +631,30 @@ class AndroidXrayCore implements ProxyCore {
     int timeoutSeconds = 8,
   }) async {
     if (servers.isEmpty) return const [];
-    final configs = [
-      for (final s in servers)
-        {'xrayJson': jsonEncode(buildPingConfig(s, 0))},
-    ];
-    final raw = await _channel.invokeMethod<String>('pingBatch', {
-      'configs': configs,
-      'url': url,
-      'timeout': timeoutSeconds,
-    });
-    if (raw == null || raw.isEmpty) {
-      return List.filled(
-        servers.length,
-        const AndroidPingResult(ok: false, error: 'Empty ping response'),
+    final all = <AndroidPingResult>[];
+    for (var i = 0; i < servers.length; i += maxPingBatchSize) {
+      final chunk = servers.sublist(
+        i,
+        (i + maxPingBatchSize).clamp(0, servers.length),
       );
+      final configs = [for (final s in chunk) buildAndroidPingItem(s)];
+      final raw = await _channel.invokeMethod<String>('pingBatch', {
+        'configs': configs,
+        'url': url,
+        'timeout': timeoutSeconds,
+      });
+      if (raw == null || raw.isEmpty) {
+        all.addAll(
+          List.filled(
+            chunk.length,
+            const AndroidPingResult(ok: false, error: 'Empty ping response'),
+          ),
+        );
+      } else {
+        all.addAll(parseAndroidPingBatchResponse(raw, chunk.length));
+      }
     }
-    return parseAndroidPingBatchResponse(raw, servers.length);
+    return all;
   }
 
   /// Parses the JSON envelope returned by `libXray` `pingBatch`.
@@ -647,11 +687,16 @@ class AndroidXrayCore implements ProxyCore {
       final item = list[i] as Map;
       final ok = item['success'] == true;
       final delay = (item['delay'] as num?)?.round();
-      final err = item['error']?.toString() ?? '';
+      var err = item['error']?.toString() ?? '';
+      // libXray uses 10000 for error and 11000 for timeout sentinels.
+      final validDelay = ok && delay != null && delay >= 0 && delay < 10000;
+      if (!validDelay && err.isEmpty) {
+        err = delay == 11000 ? 'Timeout' : 'Ping failed';
+      }
       out.add(
         AndroidPingResult(
-          ok: ok && delay != null && delay > 0,
-          delayMs: ok && delay != null && delay > 0 ? delay : null,
+          ok: validDelay,
+          delayMs: validDelay ? (delay == 0 ? 1 : delay) : null,
           error: err,
         ),
       );

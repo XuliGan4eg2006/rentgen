@@ -250,74 +250,161 @@ class _Console extends StatelessWidget {
                 style: TextStyle(fontSize: 13, color: AppColors.label),
               ),
             )
-          : SelectionArea(
-              // reverse: newest line sits at the bottom and stays in view.
-              child: ListView.builder(
-                reverse: true,
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                itemExtent: 24,
-                itemCount: lines.length,
-                itemBuilder: (context, i) {
-                  final e = lines[lines.length - 1 - i];
-                  final c = levelColor(e.level);
-                  return Container(
-                    color: e.level == LogLevel.error
-                        ? AppColors2.error.withValues(alpha: 0.06)
-                        : null,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 3,
-                    ),
-                    child: Row(
-                      children: [
-                        Text(
-                          e.timeLabel,
-                          style: mono.copyWith(color: AppColors2.logTime),
-                        ),
-                        const SizedBox(width: 12),
-                        Container(
-                          width: 64,
-                          alignment: Alignment.center,
-                          padding: const EdgeInsets.symmetric(vertical: 1),
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final compact = constraints.maxWidth < 680;
+                return SelectionArea(
+                  // reverse: newest line sits at the bottom and stays in view.
+                  child: ListView.builder(
+                    reverse: true,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    itemExtent: compact ? null : 24,
+                    itemCount: lines.length,
+                    itemBuilder: (context, i) {
+                      final e = lines[lines.length - 1 - i];
+                      final c = levelColor(e.level);
+                      final rowBg = e.level == LogLevel.error
+                          ? AppColors2.error.withValues(alpha: 0.06)
+                          : null;
+                      if (compact) {
+                        return Container(
                           decoration: BoxDecoration(
-                            color: c.withValues(
-                              alpha: e.level == LogLevel.info ? 0.12 : 0.14,
-                            ),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            e.level.tag,
-                            style: mono.copyWith(
-                              fontSize: 11,
-                              height: 16 / 11,
-                              color: c,
+                            color: rowBg,
+                            border: const Border(
+                              bottom: BorderSide(
+                                color: AppColors2.toolbarBorder,
+                                width: 0.5,
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        SizedBox(
-                          width: 84,
-                          child: Text(
-                            e.module,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: mono.copyWith(color: AppColors2.logModule),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            e.message,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: mono.copyWith(color: AppColors.onSurface),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    e.timeLabel,
+                                    style: mono.copyWith(
+                                      fontSize: 11,
+                                      color: AppColors2.logTime,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 1,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: c.withValues(
+                                        alpha: e.level == LogLevel.info
+                                            ? 0.12
+                                            : 0.14,
+                                      ),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      e.level.tag,
+                                      style: mono.copyWith(
+                                        fontSize: 10.5,
+                                        height: 15 / 10.5,
+                                        color: c,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      e.module,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: mono.copyWith(
+                                        fontSize: 11,
+                                        color: AppColors2.logModule,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                e.message,
+                                style: mono.copyWith(
+                                  color: AppColors.onSurface,
+                                ),
+                              ),
+                            ],
                           ),
+                        );
+                      }
+                      return Container(
+                        color: rowBg,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 3,
                         ),
-                      ],
-                    ),
-                  );
-                },
-              ),
+                        child: Row(
+                          children: [
+                            Text(
+                              e.timeLabel,
+                              style: mono.copyWith(color: AppColors2.logTime),
+                            ),
+                            const SizedBox(width: 12),
+                            Container(
+                              width: 64,
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.symmetric(vertical: 1),
+                              decoration: BoxDecoration(
+                                color: c.withValues(
+                                  alpha: e.level == LogLevel.info ? 0.12 : 0.14,
+                                ),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                e.level.tag,
+                                style: mono.copyWith(
+                                  fontSize: 11,
+                                  height: 16 / 11,
+                                  color: c,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            SizedBox(
+                              width: 84,
+                              child: Text(
+                                e.module,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: mono.copyWith(
+                                  color: AppColors2.logModule,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Text(
+                                  e.message,
+                                  maxLines: 1,
+                                  style: mono.copyWith(
+                                    color: AppColors.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                );
+              },
             ),
     );
   }

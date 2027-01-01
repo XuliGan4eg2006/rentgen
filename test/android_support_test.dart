@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rentgen/core/android_core.dart';
 import 'package:rentgen/core/paths.dart';
+import 'package:rentgen/models/log_entry.dart';
 import 'package:rentgen/models/server.dart';
 import 'package:rentgen/state/app_controller.dart';
 import 'package:rentgen/state/log_store.dart';
@@ -160,6 +161,85 @@ void main() {
         2,
       );
       expect(batchError.every((r) => !r.ok && r.error == 'bad request'), isTrue);
+
+      final timeoutParsed = AndroidXrayCore.parseAndroidPingBatchResponse(
+        jsonEncode({
+          'success': true,
+          'data': {
+            'results': [
+              {'success': false, 'delay': 11000, 'error': ''},
+              {'success': true, 'delay': 0, 'error': ''},
+            ],
+          },
+        }),
+        2,
+      );
+      expect(timeoutParsed[0].ok, isFalse);
+      expect(timeoutParsed[0].error, 'Timeout');
+      expect(timeoutParsed[1].ok, isTrue);
+      expect(timeoutParsed[1].delayMs, 1);
+    });
+
+    test('pingBatch enforces libXray 5-config max batch size and sets outboundTag', () async {
+      final batchSizes = <int>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'pingBatch') {
+              final configs = (call.arguments as Map)['configs'] as List;
+              batchSizes.add(configs.length);
+              expect(configs.length, lessThanOrEqualTo(5));
+              return jsonEncode({
+                'success': true,
+                'data': {
+                  'results': [
+                    for (var i = 0; i < configs.length; i++)
+                      {'success': true, 'delay': 50 + i, 'error': ''},
+                  ],
+                },
+              });
+            }
+            return null;
+          });
+
+      final core = AndroidXrayCore(channel: channel);
+      final servers = [
+        for (var i = 0; i < 7; i++)
+          Server(
+            id: 's$i',
+            name: 'Node $i',
+            kind: ServerKind.json,
+            config: {
+              'outbounds': [
+                {'tag': 'direct', 'protocol': 'freedom'},
+                {
+                  'tag': 'real-proxy-$i',
+                  'protocol': 'vless',
+                  'settings': {
+                    'vnext': [
+                      {
+                        'address': 'node$i.example.com',
+                        'port': 443,
+                        'users': [
+                          {'id': '11111111-1111-1111-1111-111111111111'},
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ),
+      ];
+
+      final item = AndroidXrayCore.buildAndroidPingItem(servers.first);
+      expect(item['outboundTag'], 'real-proxy-0');
+      final decoded = jsonDecode(item['xrayJson'] as String) as Map<String, dynamic>;
+      expect(decoded.containsKey('inbounds'), isFalse);
+
+      final res = await core.pingBatch(servers);
+      expect(batchSizes, [5, 2]);
+      expect(res, hasLength(7));
+      expect(res.every((r) => r.ok), isTrue);
     });
   });
 
@@ -225,11 +305,24 @@ void main() {
       expect(find.byType(Sidebar), findsNothing);
       expect(find.byKey(const Key('mobile-status')), findsOneWidget);
 
+      // Add a long log line and verify Logs screen wraps it cleanly on 390px.
+      app.logs.log(
+        LogLevel.warning,
+        'latency',
+        'Frankfurt-01: failed to dial remote upstream endpoint after handshake retry because the server closed the TCP stream unexpectedly',
+      );
+
       // Navigate through all 4 tabs via bottom navigation without overflow.
       final nav = find.byKey(const Key('mobile-nav'));
       for (final label in ['Servers', 'Logs', 'Settings', 'Home']) {
         await tester.tap(find.descendant(of: nav, matching: find.text(label)));
         await tester.pumpAndSettle();
+        if (label == 'Logs') {
+          expect(
+            find.textContaining('closed the TCP stream unexpectedly'),
+            findsOneWidget,
+          );
+        }
       }
 
       // Connect and verify mobile status card reflects live state & exit IP.
