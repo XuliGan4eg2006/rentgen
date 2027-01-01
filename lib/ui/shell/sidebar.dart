@@ -51,15 +51,21 @@ class Sidebar extends StatelessWidget {
           else
             const SizedBox(height: 8),
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-            child: Text(
-              'RENTGEN',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.3,
-                color: AppColors.sectionLabel,
-              ),
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+            child: Row(
+              children: [
+                const RentgenLogo(size: 16),
+                const SizedBox(width: 7),
+                Text(
+                  'RENTGEN',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.4,
+                    color: AppColors.sectionLabel,
+                  ),
+                ),
+              ],
             ),
           ),
           for (final s in AppSection.values) ...[

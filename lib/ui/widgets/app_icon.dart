@@ -90,3 +90,38 @@ class AppIcon extends StatelessWidget {
     );
   }
 }
+
+/// Rentgen's vector brand mark (transparent R + X-ray beam).
+class RentgenLogo extends StatelessWidget {
+  const RentgenLogo({super.key, this.size = 18});
+  final double size;
+
+  static const _svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="ur" x1="215" y1="230" x2="780" y2="620" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6DDDE9"/>
+      <stop offset="100%" stop-color="#60CEDC"/>
+    </linearGradient>
+    <linearGradient id="lr" x1="215" y1="510" x2="845" y2="810" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#76E9F2"/>
+      <stop offset="100%" stop-color="#83F3F8"/>
+    </linearGradient>
+    <linearGradient id="bm" x1="454" y1="504" x2="1024" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B6FAFE"/>
+      <stop offset="78%" stop-color="#77E0EC"/>
+      <stop offset="100%" stop-color="#5EB2B8" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path d="M 237,230 L 574,230 A 208,208 0 0 1 574,646 L 510,507 L 574,507 A 69,69 0 0 0 574,369 L 237,369 A 22,22 0 0 1 215,347 L 215,252 A 22,22 0 0 1 237,230 Z" fill="url(#ur)"/>
+  <path d="M 237,507 L 395,507 A 59,59 0 0 0 513,507 L 572,507 Q 583,507 592,516 L 840,782 Q 855,798 846,806 Q 840,811 825,811 L 684,811 Q 664,811 650,796 L 510,653 Q 498,642 482,642 L 385,642 L 385,789 A 22,22 0 0 1 363,811 L 237,811 A 22,22 0 0 1 215,789 L 215,529 A 22,22 0 0 1 237,507 Z" fill="url(#lr)"/>
+  <path d="M 441,499 C 497,354 727,144 1024,178 L 1024,188 C 731,158 511,374 467,509 Z" fill="url(#bm)"/>
+  <circle cx="454" cy="504" r="42" fill="#B5F9FC"/>
+</svg>
+''';
+
+  @override
+  Widget build(BuildContext context) {
+    return SvgPicture.string(_svg, width: size, height: size);
+  }
+}
