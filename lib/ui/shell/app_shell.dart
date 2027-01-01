@@ -21,10 +21,29 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   static const _compactWidthBreakpoint = 720.0;
   static const _compactHeightBreakpoint = 520.0;
   AppSection _section = AppSection.home;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      widget.app.syncFromAndroidWidget();
+    }
+  }
 
   Widget _page({required bool compact}) => ClipRect(
     child: AnimatedSwitcher(

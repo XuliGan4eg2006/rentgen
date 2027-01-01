@@ -127,6 +127,11 @@ class AppController extends ChangeNotifier {
           _coreActivity = a;
           _maybeRefreshExitOnSwitch(a);
           coreActivityNotifier.value = a;
+          final summary = _widgetCoreSummary(a);
+          if (summary != _lastWidgetCoreSummary) {
+            _lastWidgetCoreSummary = summary;
+            _scheduleAndroidWidgetSync(includeConfigs: false);
+          }
         }),
       )
       ..add(_core.crashes.listen((code) => _onCoreCrash(code)));
@@ -189,6 +194,10 @@ class AppController extends ChangeNotifier {
         Platform.isMacOS &&
         settings.mode == ConnectionMode.tun) {
       await _tryRestoreTun();
+    }
+    if (core is AndroidXrayCore) {
+      await syncFromAndroidWidget();
+      _scheduleAndroidWidgetSync(includeConfigs: true);
     }
     if (enableSystemIntegration) unawaited(_refreshUserGeo());
     unawaited(_updateDueSubscriptions());
@@ -791,6 +800,7 @@ class AppController extends ChangeNotifier {
     final sig = _settingsSignature();
     if (sig != _lastSettingsSignature) {
       _lastSettingsSignature = sig;
+      _scheduleAndroidWidgetSync(includeConfigs: true);
       if (isConnected) {
         _settingsDebounce?.cancel();
         _settingsDebounce = Timer(const Duration(milliseconds: 700), () {
@@ -806,6 +816,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _syncTray() {
+    _scheduleAndroidWidgetSync(includeConfigs: false);
     if (_tray == null) return;
     final s = selected;
     final title = switch (_status) {
@@ -820,6 +831,125 @@ class AppController extends ChangeNotifier {
         template: true,
       )
       ..setTooltip('$title · ${s?.name ?? ''}');
+  }
+
+  Timer? _widgetSyncTimer;
+  bool _widgetSyncNeedsConfigs = false;
+  String _lastWidgetCoreSummary = '';
+
+  String _widgetCoreSummary(CoreActivity a) {
+    if (!isConnected) return '';
+    if (a.hasBalancers || a.hasObservatory) {
+      return [
+        if (a.activeOutbound != null)
+          CoreActivity.compactTag(a.activeOutbound!)
+        else if (a.probeState == CoreProbeState.probing)
+          'Probing…',
+        if (a.activeDelayMs != null) '${a.activeDelayMs} ms',
+        if (a.totalNodeCount > 0) '${a.aliveCount}/${a.totalNodeCount} alive',
+      ].join(' · ');
+    }
+    return a.activeOutbound != null
+        ? CoreActivity.compactTag(a.activeOutbound!)
+        : '';
+  }
+
+  void _scheduleAndroidWidgetSync({required bool includeConfigs}) {
+    if (_closing || _core is! AndroidXrayCore) return;
+    if (includeConfigs) _widgetSyncNeedsConfigs = true;
+    _widgetSyncTimer?.cancel();
+    _widgetSyncTimer = Timer(
+      Duration(milliseconds: _widgetSyncNeedsConfigs ? 350 : 80),
+      () => unawaited(_pushAndroidWidgetState()),
+    );
+  }
+
+  Future<void> _pushAndroidWidgetState() async {
+    final core = _core;
+    if (_closing || core is! AndroidXrayCore) return;
+    final includeConfigs = _widgetSyncNeedsConfigs;
+    _widgetSyncNeedsConfigs = false;
+    final sel = selected;
+    final sorted = settings.defaultServerSort.apply(_servers);
+    final serversPayload = jsonEncode([
+      for (final s in sorted)
+        {
+          'id': s.id,
+          'name': s.shortName,
+          'cc': s.countryCode ?? '',
+          'stack': s.stack,
+          if (s.pingMs != null) 'pingMs': s.pingMs,
+        },
+    ]);
+    Map<String, String>? configs;
+    if (includeConfigs) {
+      final opts = BuildOptions(
+        settings: settings,
+        metricsPort: _metricsPort,
+        apiPort: _apiPort,
+        hasGeoip: true,
+        hasGeosite: true,
+        localCountry: userGeo?.countryCode,
+      );
+      configs = <String, String>{};
+      for (final s in sorted) {
+        try {
+          configs[s.id] = jsonEncode(buildTunConfig(s, opts));
+        } catch (_) {}
+      }
+    }
+    await core.syncWidgetState(
+      status: _status.name,
+      selectedId: sel?.id ?? '',
+      selectedName: sel?.shortName ?? '',
+      selectedCountry: sel?.countryCode ?? '',
+      selectedStack: sel?.stack ?? '',
+      selectedPingMs: sel?.pingMs,
+      exitIp: isConnected ? (exitIp ?? '') : '',
+      coreSummary: _widgetCoreSummary(_coreActivity),
+      serversJson: serversPayload,
+      configs: configs,
+    );
+  }
+
+  /// Reconciles Flutter state when the user interacted with a home-screen
+  /// widget (switching servers or toggling VPN) while the app was backgrounded.
+  Future<void> syncFromAndroidWidget() async {
+    final core = _core;
+    if (_closing || core is! AndroidXrayCore) return;
+    final event = await core.consumeWidgetEvent();
+    var changed = false;
+    if (event.selectedId != null &&
+        event.selectedId != _selectedId &&
+        byId(event.selectedId!) != null) {
+      _selectedId = event.selectedId;
+      _storage.save(_snapshot);
+      changed = true;
+    }
+
+    final activeOnSystem = await core.isActiveOnSystem();
+    if (activeOnSystem && _status == ConnectionStatus.disconnected) {
+      core.attachRunning(metricsPort: _metricsPort);
+      _status = ConnectionStatus.connected;
+      _connectedAt ??= DateTime.now();
+      _clock?.cancel();
+      _clock = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => clockTickNotifier.value++,
+      );
+      changed = true;
+    } else if (!activeOnSystem && _status == ConnectionStatus.connected) {
+      await _teardown();
+      _status = ConnectionStatus.disconnected;
+      changed = true;
+    }
+
+    if (changed) notifyListeners();
+    if (event.action == 'connect' &&
+        _status == ConnectionStatus.disconnected &&
+        _servers.isNotEmpty) {
+      unawaited(connect());
+    }
   }
 
   // ------------------------------------------------------- subscriptions
@@ -1457,7 +1587,10 @@ class AppController extends ChangeNotifier {
     userGeo: userGeo,
   );
 
-  void _persist() => _storage.save(_snapshot);
+  void _persist() {
+    _storage.save(_snapshot);
+    _scheduleAndroidWidgetSync(includeConfigs: true);
+  }
 
   @override
   void dispose() {
@@ -1465,6 +1598,7 @@ class AppController extends ChangeNotifier {
     unawaited(_latencyTester?.close());
     _clock?.cancel();
     _settingsDebounce?.cancel();
+    _widgetSyncTimer?.cancel();
     for (final s in _subs) {
       s.cancel();
     }

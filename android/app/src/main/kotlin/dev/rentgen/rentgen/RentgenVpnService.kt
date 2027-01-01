@@ -117,6 +117,8 @@ class RentgenVpnService : VpnService() {
         fun start(context: Context, configJson: String, serverName: String) {
             lastError = null
             isStarting = true
+            RentgenWidgetStore.setVpnState(context, "connecting", serverName)
+            RentgenWidgetUpdater.updateAll(context)
             val intent = Intent(context, RentgenVpnService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_CONFIG, configJson)
@@ -214,11 +216,15 @@ class RentgenVpnService : VpnService() {
             isRunning = true
             isStarting = false
             updateNotification(serverName, connecting = false)
+            RentgenWidgetStore.setVpnState(applicationContext, "connected", serverName)
+            RentgenWidgetUpdater.updateAll(applicationContext)
         } catch (e: Exception) {
             lastError = e.message ?: e.toString()
             isRunning = false
             isStarting = false
             stopCoreOnly()
+            RentgenWidgetStore.setVpnState(applicationContext, "disconnected")
+            RentgenWidgetUpdater.updateAll(applicationContext)
             stopForegroundCompat()
             stopSelf()
         }
@@ -228,6 +234,8 @@ class RentgenVpnService : VpnService() {
         stopCoreOnly()
         isRunning = false
         isStarting = false
+        RentgenWidgetStore.setVpnState(applicationContext, "disconnected")
+        RentgenWidgetUpdater.updateAll(applicationContext)
         stopForegroundCompat()
         stopSelf()
     }

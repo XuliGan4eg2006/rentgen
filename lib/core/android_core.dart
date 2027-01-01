@@ -146,6 +146,56 @@ class AndroidXrayCore implements ProxyCore {
     }
   }
 
+  /// Pushes current VPN status, selected server, sorted server list, and
+  /// optional pre-built runnable TUN configs to Android home-screen widgets.
+  Future<void> syncWidgetState({
+    required String status,
+    required String selectedId,
+    required String selectedName,
+    required String selectedCountry,
+    required String selectedStack,
+    int? selectedPingMs,
+    String exitIp = '',
+    String coreSummary = '',
+    String? serversJson,
+    Map<String, String>? configs,
+  }) async {
+    try {
+      await _channel.invokeMethod<void>('syncWidgetState', {
+        'status': status,
+        'selectedId': selectedId,
+        'selectedName': selectedName,
+        'selectedCountry': selectedCountry,
+        'selectedStack': selectedStack,
+        'selectedPingMs': selectedPingMs,
+        'exitIp': exitIp,
+        'coreSummary': coreSummary,
+        'serversJson': ?serversJson,
+        'configs': ?configs,
+      });
+    } catch (_) {
+      // Widget sync is best-effort (no-op in unit tests without native host).
+    }
+  }
+
+  /// Consumes any pending selection or connect action triggered from an
+  /// Android home-screen widget while the Flutter UI was backgrounded.
+  Future<({String? selectedId, String? action})> consumeWidgetEvent() async {
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'consumeWidgetEvent',
+      );
+      final sel = res?['selectedId']?.toString();
+      final act = res?['action']?.toString();
+      return (
+        selectedId: (sel != null && sel.isNotEmpty) ? sel : null,
+        action: (act != null && act.isNotEmpty) ? act : null,
+      );
+    } catch (_) {
+      return (selectedId: null, action: null);
+    }
+  }
+
   /// Reattaches telemetry polling to an already-running Android VPN service.
   void attachRunning({required int metricsPort}) {
     _running = true;

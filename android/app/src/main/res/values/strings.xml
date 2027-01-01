@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_toggle_label">Rentgen Switch</string>
+    <string name="widget_toggle_desc">One-tap VPN power toggle</string>
+    <string name="widget_status_label">Rentgen Status</string>
+    <string name="widget_status_desc">VPN switch with active server and connection info</string>
+    <string name="widget_control_label">Rentgen Control</string>
+    <string name="widget_control_desc">VPN switch, connection info, and config picker</string>
+    <string name="widget_state_off">Off</string>
+    <string name="widget_state_on">On</string>
+    <string name="widget_state_busy">…</string>
+    <string name="widget_not_connected">Not connected</string>
+    <string name="widget_connecting">Connecting…</string>
+    <string name="widget_connected">Connected</string>
+    <string name="widget_no_server">Open Rentgen to add a server</string>
+    <string name="widget_empty_servers">Open Rentgen to add servers</string>
+</resources>

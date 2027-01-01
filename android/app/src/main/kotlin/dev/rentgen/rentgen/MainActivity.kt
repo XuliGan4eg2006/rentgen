@@ -36,6 +36,21 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableHighRefreshRate()
+        captureWidgetIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureWidgetIntent(intent)
+    }
+
+    private fun captureWidgetIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(RentgenWidgetUpdater.EXTRA_WIDGET_ACTION)
+        if (!action.isNullOrEmpty()) {
+            RentgenWidgetStore.setPendingAction(applicationContext, action)
+            intent.removeExtra(RentgenWidgetUpdater.EXTRA_WIDGET_ACTION)
+        }
     }
 
     override fun onAttachedToWindow() {
@@ -116,13 +131,50 @@ class MainActivity : FlutterActivity() {
                 }
             }
             "status" -> {
+                val snap = RentgenWidgetStore.load(applicationContext)
                 result.success(
                     mapOf(
                         "running" to RentgenVpnService.isRunning,
                         "starting" to RentgenVpnService.isStarting,
                         "error" to RentgenVpnService.lastError,
+                        "selectedId" to snap.selectedId,
                     )
                 )
+            }
+            "syncWidgetState" -> {
+                val status = call.argument<String>("status") ?: "disconnected"
+                val selectedId = call.argument<String>("selectedId") ?: ""
+                val selectedName = call.argument<String>("selectedName") ?: ""
+                val selectedCountry = call.argument<String>("selectedCountry") ?: ""
+                val selectedStack = call.argument<String>("selectedStack") ?: ""
+                val selectedPingMs = call.argument<Int>("selectedPingMs")
+                val exitIp = call.argument<String>("exitIp") ?: ""
+                val coreSummary = call.argument<String>("coreSummary") ?: ""
+                val serversJson = call.argument<String>("serversJson")
+                @Suppress("UNCHECKED_CAST")
+                val configs = call.argument<Map<String, String>>("configs")
+                executor.execute {
+                    RentgenWidgetStore.saveFromFlutter(
+                        context = applicationContext,
+                        status = status,
+                        selectedId = selectedId,
+                        selectedName = selectedName,
+                        selectedCountry = selectedCountry,
+                        selectedStack = selectedStack,
+                        selectedPingMs = selectedPingMs,
+                        exitIp = exitIp,
+                        coreSummary = coreSummary,
+                        serversJson = serversJson,
+                        configs = configs,
+                    )
+                    mainHandler.post {
+                        RentgenWidgetUpdater.updateAll(applicationContext)
+                        result.success(null)
+                    }
+                }
+            }
+            "consumeWidgetEvent" -> {
+                result.success(RentgenWidgetStore.consumePendingEvent(applicationContext))
             }
             "logs" -> {
                 executor.execute {

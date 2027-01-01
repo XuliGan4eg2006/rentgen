@@ -242,6 +242,43 @@ void main() {
       expect(res, hasLength(7));
       expect(res.every((r) => r.ok), isTrue);
     });
+
+    test('syncWidgetState and consumeWidgetEvent round-trip cleanly', () async {
+      Map<String, dynamic>? synced;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'syncWidgetState') {
+              synced = (call.arguments as Map).cast<String, dynamic>();
+              return null;
+            }
+            if (call.method == 'consumeWidgetEvent') {
+              return {'selectedId': 'srv-2', 'action': 'connect'};
+            }
+            return null;
+          });
+
+      final core = AndroidXrayCore(channel: channel);
+      await core.syncWidgetState(
+        status: 'connected',
+        selectedId: 'srv-1',
+        selectedName: 'Amsterdam',
+        selectedCountry: 'NL',
+        selectedStack: 'VLESS · WS · TLS',
+        selectedPingMs: 92,
+        exitIp: '104.28.251.138',
+        coreSummary: 'proxy-9 · 173 ms',
+        serversJson: '[{"id":"srv-1","name":"Amsterdam"}]',
+        configs: {'srv-1': '{"inbounds":[]}'},
+      );
+      expect(synced?['status'], 'connected');
+      expect(synced?['selectedId'], 'srv-1');
+      expect(synced?['exitIp'], '104.28.251.138');
+      expect((synced?['configs'] as Map)['srv-1'], '{"inbounds":[]}');
+
+      final ev = await core.consumeWidgetEvent();
+      expect(ev.selectedId, 'srv-2');
+      expect(ev.action, 'connect');
+    });
   });
 
   testWidgets('mobile viewport uses bottom nav and renders all tabs without overflow', (
