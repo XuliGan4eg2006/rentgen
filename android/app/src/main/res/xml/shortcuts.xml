@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcuts_switch"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_switch"
+        android:shortcutShortLabel="@string/shortcut_switch_short"
+        android:shortcutLongLabel="@string/shortcut_switch_long"
+        android:shortcutDisabledMessage="@string/shortcut_switch_long">
+        <intent
+            android:action="dev.rentgen.rentgen.shortcut.TOGGLE"
+            android:targetPackage="dev.rentgen.rentgen"
+            android:targetClass="dev.rentgen.rentgen.RentgenShortcutActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcuts_start"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_start"
+        android:shortcutShortLabel="@string/shortcut_start_short"
+        android:shortcutLongLabel="@string/shortcut_start_long"
+        android:shortcutDisabledMessage="@string/shortcut_start_long">
+        <intent
+            android:action="dev.rentgen.rentgen.shortcut.START"
+            android:targetPackage="dev.rentgen.rentgen"
+            android:targetClass="dev.rentgen.rentgen.RentgenShortcutActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcuts_stop"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_stop"
+        android:shortcutShortLabel="@string/shortcut_stop_short"
+        android:shortcutLongLabel="@string/shortcut_stop_long"
+        android:shortcutDisabledMessage="@string/shortcut_stop_long">
+        <intent
+            android:action="dev.rentgen.rentgen.shortcut.STOP"
+            android:targetPackage="dev.rentgen.rentgen"
+            android:targetClass="dev.rentgen.rentgen.RentgenShortcutActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+</shortcuts>

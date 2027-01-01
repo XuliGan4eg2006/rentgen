@@ -261,6 +261,7 @@ object RentgenWidgetUpdater {
             @Suppress("DEPRECATION")
             manager.notifyAppWidgetViewDataChanged(controlIds, R.id.widget_server_list)
         }
+        RentgenTileService.requestSync(appContext)
     }
 
     private fun togglePendingIntent(context: Context, requestCode: Int): PendingIntent {
@@ -515,33 +516,7 @@ class RentgenWidgetActionReceiver : BroadcastReceiver() {
     }
 
     private fun handleToggle(context: Context) {
-        if (RentgenVpnService.isRunning || RentgenVpnService.isStarting) {
-            RentgenWidgetStore.setVpnState(context, "disconnecting")
-            RentgenWidgetUpdater.updateAll(context)
-            RentgenVpnService.stop(context)
-            return
-        }
-
-        val snap = RentgenWidgetStore.load(context)
-        val prepareIntent = VpnService.prepare(context)
-        val cachedConfig = RentgenWidgetStore.readConfig(context, snap.selectedId)
-        if (prepareIntent == null && !cachedConfig.isNullOrEmpty()) {
-            try {
-                RentgenWidgetStore.setVpnState(context, "connecting", snap.selectedName)
-                RentgenWidgetUpdater.updateAll(context)
-                RentgenVpnService.start(
-                    context,
-                    cachedConfig,
-                    snap.selectedName.ifEmpty { "Rentgen" },
-                )
-                return
-            } catch (_: Exception) {
-                // Fall through to opening MainActivity if FGS launch is restricted.
-            }
-        }
-
-        RentgenWidgetStore.setPendingAction(context, "connect")
-        launchAppForAction(context, "connect")
+        RentgenQuickActions.toggle(context)
     }
 
     private fun handleSelectServer(context: Context, serverId: String) {

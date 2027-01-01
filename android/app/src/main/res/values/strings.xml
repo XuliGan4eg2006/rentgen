@@ -14,4 +14,11 @@
     <string name="widget_connected">Connected</string>
     <string name="widget_no_server">Open Rentgen to add a server</string>
     <string name="widget_empty_servers">Open Rentgen to add servers</string>
+    <string name="qs_tile_label">Rentgen</string>
+    <string name="shortcut_switch_short">Switch VPN</string>
+    <string name="shortcut_switch_long">Switch Rentgen VPN</string>
+    <string name="shortcut_start_short">Connect</string>
+    <string name="shortcut_start_long">Connect Rentgen VPN</string>
+    <string name="shortcut_stop_short">Disconnect</string>
+    <string name="shortcut_stop_long">Disconnect Rentgen VPN</string>
 </resources>
