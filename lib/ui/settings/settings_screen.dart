@@ -28,9 +28,10 @@ class _Row {
 }
 
 class _Section {
-  const _Section(this.title, this.rows);
+  const _Section(this.title, this.rows, {this.pinnedColumn});
   final String title;
   final List<_Row> rows;
+  final int? pinnedColumn;
 }
 
 class SettingsScreen extends StatefulWidget {
@@ -349,7 +350,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onCommit: (v) => s.update((s) => s.watchdogCandidates = int.parse(v)),
         ),
       ),
-    ]),
+    ], pinnedColumn: 0),
     _Section('ROUTING', [
       _Row(
         'Preset',
@@ -614,6 +615,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 sec.title.toLowerCase().contains(q)
                     ? sec.rows
                     : sec.rows.where((r) => r.matches(q)).toList(),
+                pinnedColumn: q.isEmpty ? sec.pinnedColumn : null,
               ),
         ];
 
@@ -648,8 +650,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         final heights = List.filled(cols, 0);
                         for (final sec in sections) {
                           var best = 0;
-                          for (var i = 1; i < cols; i++) {
-                            if (heights[i] < heights[best]) best = i;
+                          if (sec.pinnedColumn != null &&
+                              sec.pinnedColumn! < cols) {
+                            best = sec.pinnedColumn!;
+                          } else {
+                            for (var i = 1; i < cols; i++) {
+                              if (heights[i] < heights[best]) best = i;
+                            }
                           }
                           columns[best].add(sec);
                           var est = 38;

@@ -502,6 +502,7 @@ class AppController extends ChangeNotifier {
           serverName: server.shortName,
         );
       } else if (settings.mode == ConnectionMode.tun &&
+          _tunSessionFactory == null &&
           !kIsWeb &&
           Platform.isLinux) {
         if (installer != null && !installer!.isInstalled) {
