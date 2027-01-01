@@ -72,7 +72,9 @@ jobs:
           export FLUTTER_ARCH="x64"
 
           chmod +x linux/packaging/postinst.sh
-          chmod +x "build/linux/${FLUTTER_ARCH}/release/bundle/rentgen"
+          rm -rf build/linux-bundle
+          cp -a "build/linux/${FLUTTER_ARCH}/release/bundle" build/linux-bundle
+          chmod +x build/linux-bundle/rentgen
 
           # Debian / Ubuntu / Mint / Pop!_OS
           /tmp/nfpm package -f linux/packaging/nfpm.yaml -p deb \

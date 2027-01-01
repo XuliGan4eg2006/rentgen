@@ -14,7 +14,7 @@ homepage: https://github.com/XuliGan4eg2006/rentgen
 license: MIT
 
 contents:
-  - src: build/linux/${FLUTTER_ARCH}/release/bundle/
+  - src: build/linux-bundle/
     dst: /opt/rentgen
     type: tree
   - src: /opt/rentgen/rentgen
