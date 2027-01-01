@@ -1,4 +1,4 @@
-# Builds the macOS app when a tag is pushed, or by hand from the Actions tab.
+# Builds the macOS app on release tags (via release.yml) or by hand from the Actions tab.
 #
 # The result is an ad-hoc signed, universal (Apple Silicon + Intel) rentgen.app,
 # zipped and attached to the run as the "rentgen-macos-<ref>" artifact. It is
@@ -7,8 +7,7 @@
 name: macOS
 
 on:
-  push:
-    tags: ['*']
+  workflow_call:
   workflow_dispatch:
 
 # Re-pushing the same tag cancels the older run of it.
@@ -73,9 +72,10 @@ jobs:
         # The app goes in a zip of its own, so the bundle and its permissions
         # survive the download (artifact uploads do not keep either).
         run: |
+          ref="${GITHUB_REF_NAME//\//-}"
           ditto -c -k --sequesterRsrc --keepParent \
             build/macos/Build/Products/Release/rentgen.app \
-            "rentgen-macos-${GITHUB_REF_NAME}.zip"
+            "rentgen-macos-${ref}.zip"
 
       - name: Upload
         uses: actions/upload-artifact@v4

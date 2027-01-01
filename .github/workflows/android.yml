@@ -1,4 +1,4 @@
-# Builds Android APKs when a tag is pushed, or by hand from the Actions tab.
+# Builds Android APKs on release tags (via release.yml) or by hand from the Actions tab.
 #
 # Downloads libXray.aar and geoip/geosite assets inside the runner so the local
 # repository stays clean of Android binaries. Produces per-ABI split APKs
@@ -11,8 +11,7 @@
 name: Android
 
 on:
-  push:
-    tags: ['*']
+  workflow_call:
   workflow_dispatch:
 
 concurrency:

@@ -1,0 +1,108 @@
+# Builds every platform in parallel whenever a Git tag is pushed and publishes
+# a GitHub Release with each installer/package attached as its own asset
+# (individual APKs, Linux .deb/.rpm/.pkg.tar.zst/.tar.gz, macOS universal .zip,
+# iOS .ipa, plus SHA256SUMS.txt).
+name: Release
+
+on:
+  push:
+    tags: ['*']
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: Android
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
+  ios:
+    name: iOS
+    uses: ./.github/workflows/ios.yml
+
+  linux:
+    name: Linux
+    uses: ./.github/workflows/linux.yml
+
+  macos:
+    name: macOS
+    uses: ./.github/workflows/macos.yml
+
+  publish:
+    name: Publish GitHub Release
+    needs: [android, ios, linux, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all platform build outputs
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Prepare individual release assets & checksums
+        run: |
+          set -euo pipefail
+          # Drop the internal BrowserStack-only iOS IPA (which strips
+          # PacketTunnel.appex for public-cloud wildcard resigning).
+          rm -f release-assets/*-browserstack.ipa
+
+          echo "=== Release assets ==="
+          ls -lh release-assets
+
+          # Verify expected asset families are present as individual files.
+          test -n "$(find release-assets -maxdepth 1 -name '*.apk' -print -quit)"
+          test -n "$(find release-assets -maxdepth 1 -name '*.deb' -print -quit)"
+          test -n "$(find release-assets -maxdepth 1 -name '*.rpm' -print -quit)"
+          test -n "$(find release-assets -maxdepth 1 -name '*.pkg.tar.zst' -print -quit)"
+          test -n "$(find release-assets -maxdepth 1 -name '*.tar.gz' -print -quit)"
+          test -n "$(find release-assets -maxdepth 1 -name 'rentgen-macos-*.zip' -print -quit)"
+          test -n "$(find release-assets -maxdepth 1 -name 'rentgen-ios-*.ipa' -print -quit)"
+
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          REF="${TAG//\//-}"
+          XRAY_VER="$(tr -d '[:space:]' < XRAY_VERSION)"
+
+          cat > release-notes.md <<EOF
+          Bundled Xray-core: **v${XRAY_VER}**
+
+          ### Downloads
+          - **Android**: \`rentgen-${REF}-arm64-v8a.apk\` (most modern phones), \`armeabi-v7a\`, \`x86_64\`, or \`universal.apk\`
+          - **Linux**: \`.deb\` (Ubuntu 22.04+ / Debian 12+), \`.rpm\` (Fedora / RHEL / openSUSE), \`.pkg.tar.zst\` (Arch), or portable \`.tar.gz\`
+          - **macOS**: \`rentgen-macos-${REF}.zip\` (universal Apple Silicon + Intel; ad-hoc signed)
+          - **iOS**: \`rentgen-ios-${REF}.ipa\` (unsigned, includes \`PacketTunnel.appex\` for Apple Developer signing / TestFlight / TrollStore)
+          - **Checksums**: \`SHA256SUMS.txt\`
+          EOF
+
+          PRERELEASE_FLAG=()
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE_FLAG=(--prerelease)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "Rentgen ${TAG}" \
+              --notes-file release-notes.md \
+              --generate-notes \
+              "${PRERELEASE_FLAG[@]}"
+          fi

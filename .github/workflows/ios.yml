@@ -1,4 +1,4 @@
-# Builds iOS IPAs when a tag is pushed, or by hand from the Actions tab.
+# Builds iOS IPAs on release tags (via release.yml) or by hand from the Actions tab.
 #
 # Downloads LibXray.xcframework and geoip/geosite assets inside the runner so
 # the repository stays clean of large binary artifacts.
@@ -12,8 +12,7 @@
 name: iOS
 
 on:
-  push:
-    tags: ['*']
+  workflow_call:
   workflow_dispatch:
 
 concurrency:

@@ -1,11 +1,10 @@
 # Builds Linux packages (.deb for Debian/Ubuntu, .rpm for Fedora/RHEL/openSUSE,
-# .pkg.tar.zst for Arch Linux, and a portable .tar.gz tarball) when a tag is
-# pushed, or by hand from the Actions tab.
+# .pkg.tar.zst for Arch Linux, and a portable .tar.gz tarball) on release tags
+# (via release.yml) or by hand from the Actions tab.
 name: Linux
 
 on:
-  push:
-    tags: ['*']
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
