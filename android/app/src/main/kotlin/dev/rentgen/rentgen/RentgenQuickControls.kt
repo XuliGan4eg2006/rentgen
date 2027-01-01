@@ -129,7 +129,7 @@ class RentgenTileService : TileService() {
         val tile = qsTile ?: return
         val snap = RentgenWidgetStore.load(applicationContext)
 
-        tile.icon = Icon.createWithResource(applicationContext, R.drawable.ic_widget_power)
+        tile.icon = Icon.createWithResource(applicationContext, R.drawable.ic_rentgen_status)
         tile.state = when {
             snap.isConnected || snap.isBusy -> Tile.STATE_ACTIVE
             else -> Tile.STATE_INACTIVE

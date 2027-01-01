@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="900"
+    android:viewportHeight="900">
+    <group
+        android:translateX="-135"
+        android:translateY="-70">
+        <!-- Upper R arc -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M237,230 L574,230 A208,208 0 0,1 574,646 L510,507 L574,507 A69,69 0 0,0 574,369 L237,369 A22,22 0 0,1 215,347 L215,252 A22,22 0 0,1 237,230 Z" />
+        <!-- Lower R stem and leg -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M237,507 L395,507 A59,59 0 0,0 513,507 L572,507 Q583,507 592,516 L840,782 Q855,798 846,806 Q840,811 825,811 L684,811 Q664,811 650,796 L510,653 Q498,642 482,642 L385,642 L385,789 A22,22 0 0,1 363,811 L237,811 A22,22 0 0,1 215,789 L215,529 A22,22 0 0,1 237,507 Z" />
+        <!-- X-ray beam -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M438,496 C495,348 725,140 1010,174 L1010,196 C733,166 516,378 470,512 Z" />
+        <!-- Center emitter dot -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M412,504 A42,42 0 1,0 496,504 A42,42 0 1,0 412,504 Z" />
+    </group>
+</vector>

@@ -402,7 +402,8 @@ class RentgenVpnService : VpnService() {
         return builder
             .setContentTitle(if (connecting) "Connecting…" else "Connected")
             .setContentText(serverName)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setSmallIcon(R.drawable.ic_rentgen_status)
+            .setColor(0xFF84D2E6.toInt())
             .setOngoing(true)
             .setContentIntent(openPending)
             .addAction(
