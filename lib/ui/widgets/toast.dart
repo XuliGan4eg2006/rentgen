@@ -105,7 +105,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
                       ],
                     ),
                     child: Glass(
-                      color: const Color(0xF5161D1E),
+                      color: AppColors.surfaceCardStrong,
                       borderColor: AppColors.outlineStrong,
                       radius: 12,
                       padding: const EdgeInsets.symmetric(
@@ -135,7 +135,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
                               widget.message,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w500,
                                 height: 1.3,

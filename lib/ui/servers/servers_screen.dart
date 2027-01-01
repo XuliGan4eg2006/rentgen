@@ -291,7 +291,7 @@ class _ServersScreenState extends State<ServersScreen> {
                             info,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
                               color: AppColors.label,
                             ),
@@ -347,7 +347,7 @@ class _ServersScreenState extends State<ServersScreen> {
                             ),
                           ),
                           const SizedBox(height: 6),
-                          const Text(
+                          Text(
                             'Add a subscription or paste share links / Xray JSON.',
                             style: TextStyle(
                               fontSize: 13,

@@ -77,13 +77,13 @@ void main() {
     'graph points sit at the right edge and scale to the busiest sample',
     () {
       const size = Size(90, 30);
-      const color = AppColors.primary;
+      final color = AppColors.primary;
       const top = TrafficGraphPainter.stroke / 2;
       const bottom = 30.0 - 1;
 
       // Three of four samples: the oldest one step in from the left.
-      const painter = TrafficGraphPainter(
-        samples: [0, 100, 50],
+      final painter = TrafficGraphPainter(
+        samples: const [0, 100, 50],
         maxSamples: 4,
         color: color,
       );
@@ -92,8 +92,8 @@ void main() {
       expect(points.map((o) => o.dy), [bottom, top, (top + bottom) / 2]);
 
       // A full window starts at the left edge.
-      const full = TrafficGraphPainter(
-        samples: [0, 0, 0, 0],
+      final full = TrafficGraphPainter(
+        samples: const [0, 0, 0, 0],
         maxSamples: 4,
         color: color,
       );
@@ -101,8 +101,8 @@ void main() {
       // Idle traffic hugs the baseline instead of dividing by zero.
       expect(full.points(size).map((o) => o.dy), everyElement(bottom));
       expect(
-        const TrafficGraphPainter(
-          samples: [],
+        TrafficGraphPainter(
+          samples: const [],
           maxSamples: 4,
           color: color,
         ).points(size),

@@ -53,7 +53,7 @@ class _CoreActivityDialogState extends State<_CoreActivityDialog> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 580, maxHeight: 600),
         child: Glass(
-          color: const Color(0xF7141B1C),
+          color: AppColors.surfaceCardStrong,
           borderColor: AppColors.outlineStrong,
           padding: const EdgeInsets.all(20),
           child: ListenableBuilder(
@@ -100,7 +100,7 @@ class _CoreActivityDialogState extends State<_CoreActivityDialog> {
                               ].join(' · '),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
                                 color: AppColors.label,
                                 fontFeatures: kTabular,
@@ -122,7 +122,7 @@ class _CoreActivityDialogState extends State<_CoreActivityDialog> {
                                 ? Colors.white.withValues(alpha: 0.08)
                                 : Colors.transparent,
                           ),
-                          child: const AppIcon(
+                          child: AppIcon(
                             AppIcons.close,
                             size: 16,
                             color: AppColors.onSurfaceVariant,
@@ -191,7 +191,7 @@ class _SummaryStrip extends StatelessWidget {
             children: [
               Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 10.5,
                   color: AppColors.sectionLabel,
                 ),
@@ -214,7 +214,7 @@ class _SummaryStrip extends StatelessWidget {
                   sub,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 10,
                     color: AppColors.label,
                     fontFeatures: kTabular,
@@ -461,7 +461,7 @@ class _RoutesDnsTabState extends State<_RoutesDnsTab> {
                       vertical: 7,
                     ),
                     hintText: 'Domain or IP (e.g. youtube.com, 192.168.1.1)',
-                    hintStyle: const TextStyle(
+                    hintStyle: TextStyle(
                       fontSize: 12,
                       color: AppColors.sectionLabel,
                     ),
@@ -469,15 +469,15 @@ class _RoutesDnsTabState extends State<_RoutesDnsTab> {
                     fillColor: AppColors2.fieldBg,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(7),
-                      borderSide: const BorderSide(color: AppColors.outline),
+                      borderSide: BorderSide(color: AppColors.outline),
                     ),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(7),
-                      borderSide: const BorderSide(color: AppColors.outline),
+                      borderSide: BorderSide(color: AppColors.outline),
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(7),
-                      borderSide: const BorderSide(color: AppColors.primary),
+                      borderSide: BorderSide(color: AppColors.primary),
                     ),
                   ),
                 ),
@@ -527,7 +527,7 @@ class _RoutesDnsTabState extends State<_RoutesDnsTab> {
                   const SizedBox(height: 3),
                   Text(
                     res.note!,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 10.5,
                       color: AppColors.sectionLabel,
                     ),
@@ -593,7 +593,7 @@ class _EventsTab extends StatelessWidget {
 
 Widget _sectionLabel(String text) => Text(
   text,
-  style: const TextStyle(
+  style: TextStyle(
     fontSize: 11,
     fontWeight: FontWeight.w600,
     letterSpacing: 0.4,
@@ -610,7 +610,7 @@ Widget _emptyBox(String message) => Container(
   ),
   child: Text(
     message,
-    style: const TextStyle(fontSize: 12, color: AppColors.label),
+    style: TextStyle(fontSize: 12, color: AppColors.label),
   ),
 );
 
@@ -663,7 +663,7 @@ class _BalancerRow extends StatelessWidget {
                       const SizedBox(width: 6),
                       Text(
                         'fallback ${CoreActivity.compactTag(balancer.fallbackTag!)}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11,
                           color: AppColors.sectionLabel,
                         ),
@@ -885,7 +885,7 @@ class _OutboundRow extends StatelessWidget {
                   : '',
               child: Text(
                 trafficLabel,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
                   color: AppColors.label,
                   fontFeatures: kTabular,

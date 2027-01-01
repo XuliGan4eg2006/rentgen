@@ -37,7 +37,7 @@ class Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: 220,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: AppColors.sidebar,
         border: Border(right: BorderSide(color: AppColors.sidebarBorder)),
       ),
@@ -47,8 +47,8 @@ class Sidebar extends StatelessWidget {
         children: [
           // Native traffic lights sit here.
           const WindowDragArea(child: SizedBox(height: 52)),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(10, 8, 10, 4),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
             child: Text(
               'RENTGEN',
               style: TextStyle(
@@ -250,7 +250,7 @@ class _StatusCard extends StatelessWidget {
     text,
     maxLines: 1,
     overflow: TextOverflow.ellipsis,
-    style: const TextStyle(
+    style: TextStyle(
       fontSize: 12,
       color: AppColors.label,
       fontFeatures: kTabular,
@@ -338,7 +338,7 @@ class _WatchdogCard extends StatelessWidget {
               snap.message,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 11, color: AppColors.label),
+              style: TextStyle(fontSize: 11, color: AppColors.label),
             ),
           ],
         ],
@@ -381,7 +381,7 @@ class _WatchdogCard extends StatelessWidget {
         Expanded(
           child: Text(
             label,
-            style: const TextStyle(fontSize: 12, color: AppColors.label),
+            style: TextStyle(fontSize: 12, color: AppColors.label),
           ),
         ),
         const SizedBox(width: 8),
@@ -465,7 +465,7 @@ class _CoreActivityCard extends StatelessWidget {
           children: [
             Text(
               label,
-              style: const TextStyle(fontSize: 12, color: AppColors.label),
+              style: TextStyle(fontSize: 12, color: AppColors.label),
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -605,7 +605,7 @@ class _CoreActivityCard extends StatelessWidget {
                   a.statusNote,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11, color: AppColors.label),
+                  style: TextStyle(fontSize: 11, color: AppColors.label),
                 ),
               ],
             ],

@@ -260,6 +260,7 @@ class _WorldMapState extends State<WorldMap>
                 user: widget.user,
                 target: widget.target,
                 others: widget.others,
+                palette: AppColors.active,
               ),
             ),
           ),
@@ -274,6 +275,7 @@ class _WorldMapState extends State<WorldMap>
                 connecting: widget.connecting,
                 user: widget.user,
                 target: widget.target,
+                palette: AppColors.active,
               ),
             ),
           ),
@@ -293,6 +295,7 @@ class _StaticMapPainter extends CustomPainter {
     required this.user,
     required this.target,
     required this.others,
+    required this.palette,
   }) : super(repaint: repaint);
 
   final _Camera Function() camera;
@@ -300,6 +303,7 @@ class _StaticMapPainter extends CustomPainter {
   final GeoPoint? user;
   final MapTarget? target;
   final List<GeoPoint> others;
+  final AppPalette palette;
 
   static final _labelCache = <String, TextPainter>{};
 
@@ -499,6 +503,7 @@ class _StaticMapPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_StaticMapPainter old) =>
+      old.palette != palette ||
       old.target != target ||
       !_samePoint(old.user, user) ||
       !_samePointList(old.others, others);
@@ -514,6 +519,7 @@ class _FlowOverlayPainter extends CustomPainter {
     required this.connecting,
     required this.user,
     required this.target,
+    required this.palette,
   }) : super(repaint: repaint);
 
   final _Camera Function() camera;
@@ -522,6 +528,7 @@ class _FlowOverlayPainter extends CustomPainter {
   final bool connecting;
   final GeoPoint? user;
   final MapTarget? target;
+  final AppPalette palette;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -570,6 +577,7 @@ class _FlowOverlayPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_FlowOverlayPainter old) =>
+      old.palette != palette ||
       old.target != target ||
       !_samePoint(old.user, user) ||
       old.connecting != connecting;

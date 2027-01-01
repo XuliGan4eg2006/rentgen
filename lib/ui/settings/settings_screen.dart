@@ -95,7 +95,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   List<_Section> _sections() => [
     _Section('CONNECTION', [
       if (_isAndroid)
-        const _Row(
+        _Row(
           'Mode',
           Text(
             'Android VPN',
@@ -464,7 +464,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'Xray-core',
           Text(
             app.coreVersion != null ? 'v${app.coreVersion}' : 'Bundled',
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               color: AppColors.onSurfaceVariant,
               fontFeatures: kTabular,
@@ -508,6 +508,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     ]),
     _Section('APP', [
+      if (app.supportsDynamicColor)
+        _Row(
+          'Material dynamic color',
+          description:
+              'Adapt app colors to your Android wallpaper (off keeps default cyan)',
+          AppSwitch(
+            label: 'Material dynamic color',
+            value: s.dynamicColor,
+            onChanged: (v) => s.update((s) => s.dynamicColor = v),
+          ),
+        ),
       if (!_isAndroid) ...[
         _Row(
           'Launch at login',
@@ -591,7 +602,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             Expanded(
               child: sections.isEmpty
-                  ? const Center(
+                  ? Center(
                       child: Text(
                         'No settings match',
                         style: TextStyle(fontSize: 13, color: AppColors.label),
@@ -674,7 +685,7 @@ class _Card extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
             child: Text(
               section.title,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
                 letterSpacing: 0.3,
@@ -686,7 +697,7 @@ class _Card extends StatelessWidget {
             Container(
               key: ValueKey(r.title),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 border: Border(
                   top: BorderSide(color: AppColors2.toolbarBorder),
                 ),
@@ -707,7 +718,7 @@ class _Card extends StatelessWidget {
                         const SizedBox(height: 2),
                         Text(
                           r.description!,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
                             color: AppColors.label,
                           ),

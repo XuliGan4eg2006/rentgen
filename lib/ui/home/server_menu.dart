@@ -115,7 +115,7 @@ class _ServerMenuState extends State<ServerMenu>
     final items = widget.sort.apply(matching);
     final selectedId = app.selected?.id;
     return Glass(
-      color: const Color(0xF2141B1C),
+      color: AppColors.surfaceCardStrong,
       borderColor: AppColors.outlineStrong,
       padding: const EdgeInsets.all(6),
       child: Column(
@@ -138,7 +138,7 @@ class _ServerMenuState extends State<ServerMenu>
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
             child: Row(
               children: [
-                const Text(
+                Text(
                   'Sort by',
                   style: TextStyle(fontSize: 12, color: AppColors.label),
                 ),
@@ -155,8 +155,8 @@ class _ServerMenuState extends State<ServerMenu>
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 400),
             child: items.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(20),
+                ? Padding(
+                    padding: const EdgeInsets.all(20),
                     child: Text(
                       'No servers match',
                       style: TextStyle(fontSize: 13, color: AppColors.label),
@@ -214,7 +214,7 @@ class _ServerMenuState extends State<ServerMenu>
                                         '${s.stack} · ${app.sourceName(s)}',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 11,
                                           color: AppColors.label,
                                         ),
@@ -230,7 +230,7 @@ class _ServerMenuState extends State<ServerMenu>
                                 SizedBox(
                                   width: 28,
                                   child: selected
-                                      ? const Align(
+                                      ? Align(
                                           alignment: Alignment.centerRight,
                                           child: AppIcon(
                                             AppIcons.check,

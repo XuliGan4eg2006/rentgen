@@ -104,7 +104,7 @@ class _ServerDetailsState extends State<ServerDetails> {
                         s.stack,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
                           color: AppColors.label,
                         ),
@@ -125,7 +125,7 @@ class _ServerDetailsState extends State<ServerDetails> {
                 decoration: BoxDecoration(
                   border: i == rows.length - 1
                       ? null
-                      : const Border(
+                      : Border(
                           bottom: BorderSide(color: AppColors2.toolbarBorder),
                         ),
                 ),
@@ -133,7 +133,7 @@ class _ServerDetailsState extends State<ServerDetails> {
                   children: [
                     Text(
                       r.$1,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
                         color: AppColors.label,
                       ),
@@ -249,8 +249,16 @@ class _ConnectButton extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: AppColors.primary),
             color: glowing
-                ? (hover ? const Color(0xFF133540) : AppColors.disconnectBg)
-                : (hover ? const Color(0xFF9ADCEC) : AppColors.primary),
+                ? (hover
+                      ? Color.lerp(
+                          AppColors.disconnectBg,
+                          AppColors.primary,
+                          0.12,
+                        )!
+                      : AppColors.disconnectBg)
+                : (hover
+                      ? Color.lerp(AppColors.primary, Colors.white, 0.16)!
+                      : AppColors.primary),
             boxShadow: [
               BoxShadow(
                 color: AppColors.primary.withValues(

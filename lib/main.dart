@@ -22,12 +22,18 @@ class RentgenApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Rentgen',
-      debugShowCheckedModeBanner: false,
-      theme: buildTheme(),
-      themeMode: ThemeMode.dark,
-      home: AppShell(app: app),
+    return ListenableBuilder(
+      listenable: Listenable.merge([app.settings, app]),
+      builder: (context, _) {
+        AppColors.applyDynamic(app.settings.dynamicColor);
+        return MaterialApp(
+          title: 'Rentgen',
+          debugShowCheckedModeBanner: false,
+          theme: buildTheme(),
+          themeMode: ThemeMode.dark,
+          home: AppShell(app: app),
+        );
+      },
     );
   }
 }

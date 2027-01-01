@@ -23,6 +23,7 @@ import '../core/watchdog.dart';
 import '../models/core_activity.dart';
 import '../models/log_entry.dart';
 import '../models/server.dart';
+import '../theme/tokens.dart';
 import 'log_store.dart';
 import 'settings.dart';
 import 'storage.dart';
@@ -173,6 +174,9 @@ class AppController extends ChangeNotifier {
 
     if (core is AndroidXrayCore) {
       coreVersion = await core.xrayVersion();
+      final dyn = await core.dynamicColors();
+      AppColors.setDynamicPalette(dyn, enable: settings.dynamicColor);
+      supportsDynamicColor = AppColors.hasDynamicPalette;
     } else {
       coreVersion = await installer?.installedVersion();
     }
@@ -283,6 +287,9 @@ class AppController extends ChangeNotifier {
       _status == ConnectionStatus.disconnecting;
 
   int? get corePid => _core.pid;
+
+  /// True on Android 12+ when a Material You wallpaper palette is available.
+  bool supportsDynamicColor = false;
 
   List<Server> _servers = [];
   List<Server> get servers => _servers;
@@ -789,6 +796,7 @@ class AppController extends ChangeNotifier {
     }
     final wasWatchdogEnabled = _lastWatchdogEnabled;
     _lastWatchdogEnabled = settings.watchdogEnabled;
+    AppColors.applyDynamic(settings.dynamicColor);
     watchdog.onSettingsChanged(wasEnabled: wasWatchdogEnabled);
     _syncTray();
     if (settings.mode != _lastMode) {

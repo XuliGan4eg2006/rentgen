@@ -164,7 +164,7 @@ class _Speed extends StatelessWidget {
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, color: AppColors.label),
+                style: TextStyle(fontSize: 12, color: AppColors.label),
               ),
             ),
           ],
@@ -424,7 +424,11 @@ class _ServerPickerState extends State<ServerPicker> {
                 onTap: _menu.toggle,
                 builder: (context, hover, press) => Glass(
                   color: hover
-                      ? const Color(0xF01B2425)
+                      ? Color.lerp(
+                          AppColors.surfaceCardStrong,
+                          Colors.white,
+                          0.04,
+                        )!
                       : AppColors.surfaceCardStrong,
                   borderColor: hover || _menu.isShowing
                       ? AppColors.outlineStrong
@@ -466,7 +470,7 @@ class _ServerPickerState extends State<ServerPicker> {
                       AnimatedRotation(
                         turns: _menu.isShowing ? 0.5 : 0,
                         duration: const Duration(milliseconds: 200),
-                        child: const AppIcon(
+                        child: AppIcon(
                           AppIcons.chevronDown,
                           color: AppColors.onSurfaceVariant,
                         ),
@@ -504,7 +508,7 @@ class _MetaLine extends StatelessWidget {
           text,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 12,
             color: AppColors.onSurfaceVariant,
           ),
@@ -536,7 +540,7 @@ class _ServerPlace extends StatelessWidget {
       ),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+      style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
     );
   }
 }
@@ -590,8 +594,16 @@ class ConnectButton extends StatelessWidget {
               borderRadius: BorderRadius.circular(AppRadii.card),
               border: Border.all(color: AppColors.primary),
               color: active
-                  ? (hover ? const Color(0xFF133540) : AppColors.disconnectBg)
-                  : (hover ? const Color(0xFF9ADCEC) : AppColors.primary),
+                  ? (hover
+                        ? Color.lerp(
+                            AppColors.disconnectBg,
+                            AppColors.primary,
+                            0.12,
+                          )!
+                        : AppColors.disconnectBg)
+                  : (hover
+                        ? Color.lerp(AppColors.primary, Colors.white, 0.16)!
+                        : AppColors.primary),
               boxShadow: [
                 BoxShadow(
                   color: AppColors.primary.withValues(

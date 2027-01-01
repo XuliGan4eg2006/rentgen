@@ -76,7 +76,7 @@ class ServerTable extends StatelessWidget {
             t,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
               letterSpacing: 0.3,
@@ -87,8 +87,8 @@ class ServerTable extends StatelessWidget {
 
         final compact = c.maxWidth < _minTableWidth;
         final body = rows.isEmpty
-            ? const Padding(
-                padding: EdgeInsets.symmetric(vertical: 40),
+            ? Padding(
+                padding: const EdgeInsets.symmetric(vertical: 40),
                 child: Center(
                   child: Text(
                     'No servers match',
@@ -163,7 +163,7 @@ class ServerTable extends StatelessWidget {
           children: [
             if (!compact)
               Container(
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   border: Border(
                     bottom: BorderSide(color: AppColors.sidebarBorder),
                   ),
@@ -250,9 +250,13 @@ class _ServerRowState extends State<_ServerRow> {
   @override
   Widget build(BuildContext context) {
     final s = widget.server;
-    const cell = TextStyle(fontSize: 13, color: AppColors.onSurfaceVariant);
-    Widget text(String t, [TextStyle style = cell]) =>
-        Text(t, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+    final cell = TextStyle(fontSize: 13, color: AppColors.onSurfaceVariant);
+    Widget text(String t, [TextStyle? style]) => Text(
+      t,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style ?? cell,
+    );
 
     final activeDot = widget.active
         ? (widget.connected
@@ -293,7 +297,7 @@ class _ServerRowState extends State<_ServerRow> {
             tooltip: 'More actions for ${s.name}',
             onTap: toggle,
             forceHover: open,
-            child: const AppIcon(
+            child: AppIcon(
               AppIcons.more,
               size: 16,
               color: AppColors.onSurfaceVariant,
@@ -319,7 +323,7 @@ class _ServerRowState extends State<_ServerRow> {
                   ),
                   child: Text(
                     s.countryCode ?? '··',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                       color: AppColors.onPrimaryContainer,
@@ -345,7 +349,7 @@ class _ServerRowState extends State<_ServerRow> {
                       const SizedBox(height: 2),
                       text(
                         '${s.stack} · ${s.endpoint}',
-                        const TextStyle(fontSize: 11.5, color: AppColors.label),
+                        TextStyle(fontSize: 11.5, color: AppColors.label),
                       ),
                     ],
                   ),
@@ -376,7 +380,7 @@ class _ServerRowState extends State<_ServerRow> {
                     ),
                     child: Text(
                       s.countryCode ?? '··',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
                         color: AppColors.onPrimaryContainer,
@@ -432,7 +436,7 @@ class _ServerRowState extends State<_ServerRow> {
                 : Colors.transparent,
             border: widget.last
                 ? null
-                : const Border(
+                : Border(
                     bottom: BorderSide(color: AppColors2.rowDivider),
                   ),
           ),

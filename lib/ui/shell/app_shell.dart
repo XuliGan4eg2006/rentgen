@@ -66,52 +66,55 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: {
-        for (final (i, sec) in AppSection.values.indexed)
-          SingleActivator(
-            LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
-            meta: true,
-          ): () =>
-              setState(() => _section = sec),
-      },
-      child: Focus(
-        autofocus: true,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final compact =
-                constraints.maxWidth < _compactWidthBreakpoint ||
-                constraints.maxHeight < _compactHeightBreakpoint;
-            if (!compact) {
-              return Scaffold(
-                body: SafeArea(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      ListenableBuilder(
-                        listenable: widget.app,
-                        builder: (context, _) => Sidebar(
-                          section: _section,
-                          app: widget.app,
-                          onSelect: (s) => setState(() => _section = s),
+    return ListenableBuilder(
+      listenable: widget.app.settings,
+      builder: (context, _) => CallbackShortcuts(
+        bindings: {
+          for (final (i, sec) in AppSection.values.indexed)
+            SingleActivator(
+              LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
+              meta: true,
+            ): () =>
+                setState(() => _section = sec),
+        },
+        child: Focus(
+          autofocus: true,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final compact =
+                  constraints.maxWidth < _compactWidthBreakpoint ||
+                  constraints.maxHeight < _compactHeightBreakpoint;
+              if (!compact) {
+                return Scaffold(
+                  body: SafeArea(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ListenableBuilder(
+                          listenable: widget.app,
+                          builder: (context, _) => Sidebar(
+                            section: _section,
+                            app: widget.app,
+                            onSelect: (s) => setState(() => _section = s),
+                          ),
                         ),
-                      ),
-                      Expanded(child: _page(compact: false)),
-                    ],
+                        Expanded(child: _page(compact: false)),
+                      ],
+                    ),
                   ),
+                );
+              }
+              return Scaffold(
+                body: SafeArea(bottom: false, child: _page(compact: true)),
+                bottomNavigationBar: _MobileNavBar(
+                  key: const Key('mobile-nav'),
+                  section: _section,
+                  dense: constraints.maxHeight < 480,
+                  onSelect: (s) => setState(() => _section = s),
                 ),
               );
-            }
-            return Scaffold(
-              body: SafeArea(bottom: false, child: _page(compact: true)),
-              bottomNavigationBar: _MobileNavBar(
-                key: const Key('mobile-nav'),
-                section: _section,
-                dense: constraints.maxHeight < 480,
-                onSelect: (s) => setState(() => _section = s),
-              ),
-            );
-          },
+            },
+          ),
         ),
       ),
     );
@@ -133,8 +136,8 @@ class _MobileNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: const BoxDecoration(
-        color: Color(0xFF131A1B),
+      decoration: BoxDecoration(
+        color: AppColors.sidebar,
         border: Border(top: BorderSide(color: AppColors.sidebarBorder)),
       ),
       child: SafeArea(

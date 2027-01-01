@@ -27,7 +27,7 @@ class PageToolbar extends StatelessWidget {
         height: 52,
         padding: const EdgeInsets.fromLTRB(20, 0, 16, 0),
         decoration: bordered
-            ? const BoxDecoration(
+            ? BoxDecoration(
                 border: Border(
                   bottom: BorderSide(color: AppColors2.toolbarBorder),
                 ),
@@ -110,7 +110,7 @@ class _SearchFieldState extends State<SearchField> {
           ),
           child: Row(
             children: [
-              const AppIcon(AppIcons.search, size: 16, color: AppColors.label),
+              AppIcon(AppIcons.search, size: 16, color: AppColors.label),
               const SizedBox(width: 8),
               Expanded(
                 child: TextField(
@@ -120,7 +120,7 @@ class _SearchFieldState extends State<SearchField> {
                     setState(() {});
                     widget.onChanged(v);
                   },
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
                     color: AppColors.onSurface,
                   ),
@@ -128,7 +128,7 @@ class _SearchFieldState extends State<SearchField> {
                   cursorHeight: 15,
                   decoration: InputDecoration.collapsed(
                     hintText: widget.hint,
-                    hintStyle: const TextStyle(
+                    hintStyle: TextStyle(
                       fontSize: 13,
                       color: AppColors.sectionLabel,
                     ),

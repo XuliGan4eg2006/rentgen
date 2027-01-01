@@ -124,6 +124,23 @@ class AndroidXrayCore implements ProxyCore {
     _switchHistory.clear();
   }
 
+  /// Returns Android 12+ Material You Monet tonal palette ARGB colors, or
+  /// null on older Android versions or non-Android hosts.
+  Future<Map<String, int>?> dynamicColors() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'dynamicColors',
+      );
+      if (raw == null || raw.isEmpty) return null;
+      return {
+        for (final entry in raw.entries)
+          if (entry.value is num) entry.key: (entry.value as num).toInt(),
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Queries the embedded `libXray` Xray-core version string.
   Future<String?> xrayVersion() async {
     try {

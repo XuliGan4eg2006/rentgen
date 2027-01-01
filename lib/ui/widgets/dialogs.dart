@@ -54,7 +54,7 @@ class _DialogFrame extends StatelessWidget {
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: width, maxHeight: maxH),
           child: Glass(
-            color: const Color(0xF7141B1C),
+            color: AppColors.surfaceCardStrong,
             borderColor: AppColors.outlineStrong,
             padding: const EdgeInsets.all(20),
             child: SingleChildScrollView(child: child),
@@ -86,7 +86,7 @@ Future<bool> confirmDialog(
           const SizedBox(height: 8),
           Text(
             message,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
               color: AppColors.onSurfaceVariant,
             ),
@@ -178,7 +178,7 @@ Future<void> showQrDialog(BuildContext context, Server server) {
               alignment: Alignment.centerLeft,
               child: Text(
                 server.stack,
-                style: const TextStyle(fontSize: 12, color: AppColors.label),
+                style: TextStyle(fontSize: 12, color: AppColors.label),
               ),
             ),
             const SizedBox(height: 16),
@@ -258,7 +258,7 @@ class _Field extends StatelessWidget {
         cursorColor: AppColors.primary,
         decoration: InputDecoration.collapsed(
           hintText: hint,
-          hintStyle: const TextStyle(fontSize: 13, color: AppColors.sectionLabel),
+          hintStyle: TextStyle(fontSize: 13, color: AppColors.sectionLabel),
         ),
       ),
     );
@@ -281,14 +281,16 @@ class _PrimaryAction extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: hover ? const Color(0xFF9ADCEC) : AppColors.primary,
+          color: hover
+              ? Color.lerp(AppColors.primary, Colors.white, 0.16)!
+              : AppColors.primary,
           borderRadius: BorderRadius.circular(7),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (busy) ...[
-              const SizedBox(
+              SizedBox(
                 width: 12,
                 height: 12,
                 child: CircularProgressIndicator(strokeWidth: 1.6, color: AppColors.onPrimary),
@@ -296,7 +298,7 @@ class _PrimaryAction extends StatelessWidget {
               const SizedBox(width: 8),
             ],
             Text(label,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.onPrimary)),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.onPrimary)),
           ],
         ),
       ),
@@ -319,7 +321,7 @@ Widget _dialogHeader(BuildContext context, String title, {String? subtitle}) => 
         ),
         if (subtitle != null) ...[
           const SizedBox(height: 4),
-          Text(subtitle, style: const TextStyle(fontSize: 12, color: AppColors.label)),
+          Text(subtitle, style: TextStyle(fontSize: 12, color: AppColors.label)),
         ],
       ],
     );
@@ -403,7 +405,7 @@ class _HeadersEditor extends StatelessWidget {
             maxLines: 7,
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'One "Name: value" per line, sent whenever the subscription is fetched. '
             'The value auto is replaced with your public IP.',
             style: TextStyle(fontSize: 11, color: AppColors.label),

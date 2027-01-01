@@ -79,7 +79,7 @@ class PingProgress extends StatelessWidget {
         children: [
           Text(
             'Ping $completed / $total',
-            style: const TextStyle(fontSize: 11, color: AppColors.label),
+            style: TextStyle(fontSize: 11, color: AppColors.label),
           ),
           const SizedBox(height: 5),
           LinearProgressIndicator(

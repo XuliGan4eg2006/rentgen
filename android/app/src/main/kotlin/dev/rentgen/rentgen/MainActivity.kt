@@ -176,6 +176,34 @@ class MainActivity : FlutterActivity() {
             "consumeWidgetEvent" -> {
                 result.success(RentgenWidgetStore.consumePendingEvent(applicationContext))
             }
+            "dynamicColors" -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    fun c(resId: Int): Int = resources.getColor(resId, theme)
+                    result.success(
+                        mapOf(
+                            "accent1_100" to c(android.R.color.system_accent1_100),
+                            "accent1_200" to c(android.R.color.system_accent1_200),
+                            "accent1_600" to c(android.R.color.system_accent1_600),
+                            "accent1_700" to c(android.R.color.system_accent1_700),
+                            "accent1_800" to c(android.R.color.system_accent1_800),
+                            "accent2_100" to c(android.R.color.system_accent2_100),
+                            "accent2_200" to c(android.R.color.system_accent2_200),
+                            "accent2_700" to c(android.R.color.system_accent2_700),
+                            "neutral1_100" to c(android.R.color.system_neutral1_100),
+                            "neutral1_800" to c(android.R.color.system_neutral1_800),
+                            "neutral1_900" to c(android.R.color.system_neutral1_900),
+                            "neutral2_200" to c(android.R.color.system_neutral2_200),
+                            "neutral2_300" to c(android.R.color.system_neutral2_300),
+                            "neutral2_400" to c(android.R.color.system_neutral2_400),
+                            "neutral2_600" to c(android.R.color.system_neutral2_600),
+                            "neutral2_700" to c(android.R.color.system_neutral2_700),
+                            "neutral2_800" to c(android.R.color.system_neutral2_800),
+                        )
+                    )
+                } else {
+                    result.success(null)
+                }
+            }
             "logs" -> {
                 executor.execute {
                     val chunk = RentgenVpnService.readNewLogs()

@@ -9,16 +9,16 @@ class Glass extends StatelessWidget {
   const Glass({
     super.key,
     required this.child,
-    this.color = AppColors.surfaceGlass,
-    this.borderColor = AppColors.outline,
+    this.color,
+    this.borderColor,
     this.radius = AppRadii.card,
     this.padding = EdgeInsets.zero,
     this.blur = 12,
   });
 
   final Widget child;
-  final Color color;
-  final Color borderColor;
+  final Color? color;
+  final Color? borderColor;
   final double radius;
   final EdgeInsetsGeometry padding;
   final double blur;
@@ -34,9 +34,9 @@ class Glass extends StatelessWidget {
           duration: const Duration(milliseconds: 200),
           padding: padding,
           decoration: BoxDecoration(
-            color: color,
+            color: color ?? AppColors.surfaceGlass,
             borderRadius: r,
-            border: Border.all(color: borderColor),
+            border: Border.all(color: borderColor ?? AppColors.outline),
           ),
           child: child,
         ),

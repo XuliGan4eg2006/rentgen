@@ -14,8 +14,10 @@ import 'package:rentgen/state/log_store.dart';
 import 'package:rentgen/state/settings.dart';
 import 'package:rentgen/state/storage.dart';
 import 'package:rentgen/theme/tokens.dart';
+import 'package:rentgen/ui/settings/settings_screen.dart';
 import 'package:rentgen/ui/shell/app_shell.dart';
 import 'package:rentgen/ui/shell/sidebar.dart';
+import 'package:rentgen/ui/widgets/controls.dart';
 
 import 'support/fake_core.dart';
 
@@ -278,6 +280,150 @@ void main() {
       final ev = await core.consumeWidgetEvent();
       expect(ev.selectedId, 'srv-2');
       expect(ev.action, 'connect');
+    });
+
+    test('dynamicColors reads Android 12+ Monet tokens and handles null', () async {
+      Map<String, int>? payload = {
+        'accent1_200': 0xFFFFB787,
+        'accent1_800': 0xFF4F2500,
+        'accent1_700': 0xFF703800,
+        'accent1_100': 0xFFFFDCC5,
+        'accent2_700': 0xFF5A4131,
+        'accent2_100': 0xFFFFDCC5,
+        'neutral1_900': 0xFF201A17,
+        'neutral1_800': 0xFF362F2B,
+        'neutral1_100': 0xFFEDE0DA,
+        'neutral2_200': 0xFFD7C2B9,
+        'neutral2_300': 0xFFBBAA9F,
+        'neutral2_400': 0xFF9F8D84,
+        'neutral2_600': 0xFF6B5B53,
+        'neutral2_700': 0xFF52443C,
+        'neutral2_800': 0xFF3B2E27,
+      };
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'dynamicColors') return payload;
+            return null;
+          });
+
+      final core = AndroidXrayCore(channel: channel);
+      final colors = await core.dynamicColors();
+      expect(colors, isNotNull);
+      expect(colors!['accent1_200'], 0xFFFFB787);
+
+      payload = null;
+      expect(await core.dynamicColors(), isNull);
+    });
+  });
+
+  group('Material dynamic color', () {
+    const warmMonet = {
+      'accent1_200': 0xFFFFB787,
+      'accent1_800': 0xFF4F2500,
+      'accent1_700': 0xFF703800,
+      'accent1_100': 0xFFFFDCC5,
+      'accent2_700': 0xFF5A4131,
+      'accent2_100': 0xFFFFDCC5,
+      'neutral1_900': 0xFF201A17,
+      'neutral1_800': 0xFF362F2B,
+      'neutral1_100': 0xFFEDE0DA,
+      'neutral2_200': 0xFFD7C2B9,
+      'neutral2_300': 0xFFBBAA9F,
+      'neutral2_400': 0xFF9F8D84,
+      'neutral2_600': 0xFF6B5B53,
+      'neutral2_700': 0xFF52443C,
+      'neutral2_800': 0xFF3B2E27,
+    };
+
+    tearDown(() {
+      AppColors.setDynamicPalette(null, enable: false);
+    });
+
+    test('defaults to original cyan and toggles cleanly when enabled', () async {
+      SharedPreferences.setMockInitialValues({});
+      final settings = SettingsStore();
+      await settings.load();
+      expect(settings.dynamicColor, isFalse);
+
+      AppColors.setDynamicPalette(warmMonet, enable: settings.dynamicColor);
+      expect(AppColors.hasDynamicPalette, isTrue);
+      expect(AppColors.isUsingDynamic, isFalse);
+      expect(AppColors.primary, const Color(0xFF84D2E6));
+
+      AppColors.applyDynamic(true);
+      expect(AppColors.isUsingDynamic, isTrue);
+      expect(AppColors.primary, const Color(0xFFFFB787));
+      expect(AppColors.onPrimary, const Color(0xFF4F2500));
+      expect(AppColors.primaryContainer, const Color(0xFF703800));
+      expect(AppColors.background, isNot(AppPalette.defaultDark.background));
+
+      AppColors.applyDynamic(false);
+      expect(AppColors.isUsingDynamic, isFalse);
+      expect(AppColors.primary, const Color(0xFF84D2E6));
+      expect(AppColors.background, AppPalette.defaultDark.background);
+
+      // Persistence check
+      settings.update((s) => s.dynamicColor = true);
+      await Future<void>.delayed(Duration.zero);
+      final reloaded = SettingsStore();
+      await reloaded.load();
+      expect(reloaded.dynamicColor, isTrue);
+    });
+
+    testWidgets('Settings switch toggles Material dynamic color live', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      final app = AppController(
+        core: FakeCore(),
+        settings: SettingsStore(),
+        logs: LogStore(persist: false),
+        enableSystemIntegration: false,
+      );
+      addTearDown(app.dispose);
+      await tester.runAsync(app.init);
+
+      // Simulate Android 12+ device with Monet palette available.
+      AppColors.setDynamicPalette(warmMonet, enable: false);
+      app.supportsDynamicColor = true;
+
+      await tester.pumpWidget(
+        ListenableBuilder(
+          listenable: Listenable.merge([app.settings, app]),
+          builder: (context, _) {
+            AppColors.applyDynamic(app.settings.dynamicColor);
+            return MaterialApp(
+              theme: buildTheme(),
+              home: Scaffold(body: SettingsScreen(app: app)),
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final rowFinder = find.byKey(const ValueKey('Material dynamic color'));
+      expect(rowFinder, findsOneWidget);
+      expect(AppColors.isUsingDynamic, isFalse);
+      expect(AppColors.primary, const Color(0xFF84D2E6));
+
+      final toggle = find.descendant(
+        of: rowFinder,
+        matching: find.byType(AppSwitch),
+      );
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      expect(app.settings.dynamicColor, isTrue);
+      expect(AppColors.isUsingDynamic, isTrue);
+      expect(AppColors.primary, const Color(0xFFFFB787));
+
+      // Toggle back off -> restores default cyan.
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(app.settings.dynamicColor, isFalse);
+      expect(AppColors.isUsingDynamic, isFalse);
+      expect(AppColors.primary, const Color(0xFF84D2E6));
     });
   });
 

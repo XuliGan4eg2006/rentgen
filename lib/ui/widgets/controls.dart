@@ -109,8 +109,12 @@ class AppSwitch extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(11),
             color: value
-                ? (hover ? const Color(0xFF9ADCEC) : AppColors.primary)
-                : (hover ? const Color(0xFF3A4142) : AppColors2.switchOff),
+                ? (hover
+                      ? Color.lerp(AppColors.primary, Colors.white, 0.16)!
+                      : AppColors.primary)
+                : (hover
+                      ? Color.lerp(AppColors2.switchOff, Colors.white, 0.10)!
+                      : AppColors2.switchOff),
             boxShadow: [
               BoxShadow(
                 color: AppColors.primary.withValues(alpha: value ? 0.35 : 0),
@@ -179,7 +183,7 @@ class SmallButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (busy) ...[
-              const SizedBox(
+              SizedBox(
                 width: 12,
                 height: 12,
                 child: CircularProgressIndicator(
@@ -218,18 +222,19 @@ class IconLabelButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
-    this.color = AppColors.onSurface,
+    this.color,
     this.outlined = true,
   });
 
   final AppIcons icon;
   final String label;
   final VoidCallback? onTap;
-  final Color color;
+  final Color? color;
   final bool outlined;
 
   @override
   Widget build(BuildContext context) {
+    final fg = color ?? AppColors.onSurface;
     return Hoverable(
       onTap: onTap,
       builder: (context, hover, press) => AnimatedContainer(
@@ -248,7 +253,7 @@ class IconLabelButton extends StatelessWidget {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            AppIcon(icon, size: 14, color: color),
+            AppIcon(icon, size: 14, color: fg),
             const SizedBox(width: 6),
             Flexible(
               child: Text(
@@ -258,7 +263,7 @@ class IconLabelButton extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
-                  color: color,
+                  color: fg,
                 ),
               ),
             ),
@@ -501,7 +506,7 @@ class _MenuPanel extends StatelessWidget {
         constraints: BoxConstraints(minWidth: minWidth),
         child: IntrinsicWidth(
           child: Glass(
-            color: const Color(0xF5151C1D),
+            color: AppColors.surfaceCardStrong,
             borderColor: AppColors.outlineStrong,
             radius: 10,
             padding: const EdgeInsets.all(5),
@@ -550,7 +555,7 @@ class _MenuPanel extends StatelessWidget {
                             ),
                             if (item.checked) ...[
                               const SizedBox(width: 12),
-                              const AppIcon(
+                              AppIcon(
                                 AppIcons.check,
                                 size: 14,
                                 color: AppColors.primary,
@@ -604,7 +609,7 @@ class PopupSelect<T> extends StatelessWidget {
         trailing: AnimatedRotation(
           turns: open ? 0.5 : 0,
           duration: const Duration(milliseconds: 160),
-          child: const AppIcon(
+          child: AppIcon(
             AppIcons.chevronDown,
             size: 14,
             color: AppColors.onSurfaceVariant,

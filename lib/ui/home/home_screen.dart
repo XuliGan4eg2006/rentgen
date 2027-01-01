@@ -159,14 +159,14 @@ class _EmptyState extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       child: LayoutBuilder(
         builder: (context, c) {
-          const textBlock = Column(
+          final textBlock = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
+              const Text(
                 'No servers yet',
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text(
                 'Add a subscription URL, or paste vless:// / vmess:// / trojan:// / ss:// links or Xray JSON.',
                 style: TextStyle(
@@ -200,7 +200,7 @@ class _EmptyState extends StatelessWidget {
           }
           return Row(
             children: [
-              const Expanded(child: textBlock),
+              Expanded(child: textBlock),
               const SizedBox(width: 16),
               buttons,
             ],
@@ -237,7 +237,9 @@ class _PrimaryButton extends StatelessWidget {
           ),
           color: outlined
               ? Colors.white.withValues(alpha: hover ? 0.08 : 0.04)
-              : (hover ? const Color(0xFF9ADCEC) : AppColors.primary),
+              : (hover
+                    ? Color.lerp(AppColors.primary, Colors.white, 0.16)!
+                    : AppColors.primary),
           boxShadow: outlined
               ? null
               : [
@@ -412,7 +414,7 @@ class _MobileStatusCard extends StatelessWidget {
                   if (app.isConnected)
                     Text(
                       app.sessionLabel,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
                         color: AppColors.label,
                         fontFeatures: kTabular,
@@ -427,7 +429,7 @@ class _MobileStatusCard extends StatelessWidget {
                     : 'Tap Connect to route traffic through Xray',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, color: AppColors.label),
+                style: TextStyle(fontSize: 12, color: AppColors.label),
               ),
               if (coreSummary != null && coreSummary.isNotEmpty) ...[
                 const SizedBox(height: 8),
@@ -450,7 +452,7 @@ class _MobileStatusCard extends StatelessWidget {
                             'Xray · $coreSummary',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11.5,
                               color: AppColors.onSurfaceVariant,
                               fontFeatures: kTabular,
@@ -458,7 +460,7 @@ class _MobileStatusCard extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        const AppIcon(
+                        AppIcon(
                           AppIcons.more,
                           size: 14,
                           color: AppColors.sectionLabel,

@@ -166,7 +166,7 @@ class _LogsScreenState extends State<LogsScreen> {
                     Expanded(child: _Console(lines: lines)),
                     const SizedBox(height: 12),
                     DefaultTextStyle(
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
                         color: AppColors.label,
                       ),
@@ -221,7 +221,7 @@ class _LiveBadge extends StatelessWidget {
           const SizedBox(width: 8),
           Text(
             paused ? 'Paused' : (live ? 'Live' : 'Idle'),
-            style: const TextStyle(fontSize: 12, color: AppColors.label),
+            style: TextStyle(fontSize: 12, color: AppColors.label),
           ),
         ],
       ),
@@ -244,7 +244,7 @@ class _Console extends StatelessWidget {
         border: Border.all(color: AppColors.sidebarBorder),
       ),
       child: lines.isEmpty
-          ? const Center(
+          ? Center(
               child: Text(
                 'No log lines yet',
                 style: TextStyle(fontSize: 13, color: AppColors.label),
@@ -270,7 +270,7 @@ class _Console extends StatelessWidget {
                         return Container(
                           decoration: BoxDecoration(
                             color: rowBg,
-                            border: const Border(
+                            border: Border(
                               bottom: BorderSide(
                                 color: AppColors2.toolbarBorder,
                                 width: 0.5,

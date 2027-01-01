@@ -88,7 +88,7 @@ class _RoutingRulesDialogState extends State<_RoutingRulesDialog> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 540, maxHeight: 560),
         child: Glass(
-          color: const Color(0xF7141B1C),
+          color: AppColors.surfaceCardStrong,
           borderColor: AppColors.outlineStrong,
           padding: const EdgeInsets.all(20),
           child: ListenableBuilder(
@@ -101,18 +101,18 @@ class _RoutingRulesDialogState extends State<_RoutingRulesDialog> {
                 children: [
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
+                            const Text(
                               'Custom Routing Rules',
                               style: TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                            SizedBox(height: 2),
+                            const SizedBox(height: 2),
                             Text(
                               'Evaluated top to bottom before default and catch-all rules',
                               style: TextStyle(
@@ -136,7 +136,7 @@ class _RoutingRulesDialogState extends State<_RoutingRulesDialog> {
                                 ? Colors.white.withValues(alpha: 0.08)
                                 : Colors.transparent,
                           ),
-                          child: const AppIcon(
+                          child: AppIcon(
                             AppIcons.close,
                             size: 16,
                             color: AppColors.onSurfaceVariant,
@@ -181,7 +181,7 @@ class _RoutingRulesDialogState extends State<_RoutingRulesDialog> {
                               hintText: _matchType == RuleMatchType.domain
                                   ? 'example.com or geosite:ru'
                                   : '192.168.1.0/24 or geoip:ru',
-                              hintStyle: const TextStyle(
+                              hintStyle: TextStyle(
                                 fontSize: 12,
                                 color: AppColors.sectionLabel,
                               ),
@@ -189,19 +189,19 @@ class _RoutingRulesDialogState extends State<_RoutingRulesDialog> {
                               fillColor: AppColors2.fieldBg,
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(7),
-                                borderSide: const BorderSide(
+                                borderSide: BorderSide(
                                   color: AppColors.outline,
                                 ),
                               ),
                               enabledBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(7),
-                                borderSide: const BorderSide(
+                                borderSide: BorderSide(
                                   color: AppColors.outline,
                                 ),
                               ),
                               focusedBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(7),
-                                borderSide: const BorderSide(
+                                borderSide: BorderSide(
                                   color: AppColors.primary,
                                 ),
                               ),
@@ -233,7 +233,7 @@ class _RoutingRulesDialogState extends State<_RoutingRulesDialog> {
                               borderRadius: BorderRadius.circular(8),
                               border: Border.all(color: AppColors.outline),
                             ),
-                            child: const Text(
+                            child: Text(
                               'No custom rules yet. Add domains (e.g. sberbank.ru, full:api.example.com, keyword:corp) or IPs/CIDRs above.',
                               style: TextStyle(
                                 fontSize: 12,
@@ -316,7 +316,7 @@ class _RoutingRulesDialogState extends State<_RoutingRulesDialog> {
                                             ),
                                             Text(
                                               r.matchType.label,
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                 fontSize: 10,
                                                 color: AppColors.sectionLabel,
                                               ),

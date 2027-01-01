@@ -220,6 +220,7 @@ class SettingsStore extends ChangeNotifier {
 
   bool launchAtLogin = false;
   bool showInMenuBar = true;
+  bool dynamicColor = false;
   ServerSort defaultServerSort = ServerSort.fastest;
   String language = 'English';
 
@@ -295,6 +296,7 @@ class SettingsStore extends ChangeNotifier {
     logLevel = pick(CoreLogLevel.values, 'logLevel', logLevel);
     launchAtLogin = p.getBool('launchAtLogin') ?? launchAtLogin;
     showInMenuBar = p.getBool('showInMenuBar') ?? showInMenuBar;
+    dynamicColor = p.getBool('dynamicColor') ?? dynamicColor;
     defaultServerSort = pick(
       ServerSort.values,
       'defaultServerSort',
@@ -350,6 +352,7 @@ class SettingsStore extends ChangeNotifier {
       ..setString('logLevel', logLevel.name)
       ..setBool('launchAtLogin', launchAtLogin)
       ..setBool('showInMenuBar', showInMenuBar)
+      ..setBool('dynamicColor', dynamicColor)
       ..setString('defaultServerSort', defaultServerSort.name)
       ..setString('deviceId', deviceId);
   }
