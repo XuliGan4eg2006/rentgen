@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../core/android_core.dart';
+import '../core/app_updater.dart';
 import '../core/config_builder.dart';
 import '../core/core_installer.dart';
 import '../core/geo.dart';
@@ -48,6 +49,8 @@ class AppController extends ChangeNotifier {
     this.enableSystemIntegration = true,
     Future<IpGeo?> Function({int? proxyPort})? lookupExit,
     NativeTunSession Function(void Function(String) onLine)? createTunSession,
+    Future<AppRelease?> Function({int? proxyPort})? checkAppUpdateFn,
+    Future<bool> Function(String url)? openExternalUrlFn,
   }) : settings = settings ?? SettingsStore(),
        logs = logs ?? LogStore(),
        _core = core ??
@@ -58,6 +61,8 @@ class AppController extends ChangeNotifier {
                : XrayCore(paths!)),
        _lookupExitFn = lookupExit,
        _tunSessionFactory = createTunSession,
+       _checkUpdateFn = checkAppUpdateFn,
+       _openUrlFn = openExternalUrlFn,
        installer = paths == null ||
                (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
            ? null
@@ -88,6 +93,8 @@ class AppController extends ChangeNotifier {
   final Future<IpGeo?> Function({int? proxyPort})? _lookupExitFn;
   final NativeTunSession Function(void Function(String) onLine)?
       _tunSessionFactory;
+  final Future<AppRelease?> Function({int? proxyPort})? _checkUpdateFn;
+  final Future<bool> Function(String url)? _openUrlFn;
   NativeTunSession? _tunSession;
   Map<String, dynamic>? _activeRunConfig;
   final CoreInstaller? installer;
@@ -218,6 +225,10 @@ class AppController extends ChangeNotifier {
       _scheduleAndroidWidgetSync(includeConfigs: true);
     }
     if (enableSystemIntegration) unawaited(_refreshUserGeo());
+    if ((enableSystemIntegration && AppUpdater.isDesktop) ||
+        _checkUpdateFn != null) {
+      unawaited(checkAppUpdate(silent: true));
+    }
     unawaited(_updateDueSubscriptions());
     if (settings.connectOnLaunch &&
         _servers.isNotEmpty &&
@@ -1735,6 +1746,67 @@ class AppController extends ChangeNotifier {
       grantingLinuxTunCaps = false;
       if (!_closing) notifyListeners();
     }
+  }
+
+  /// Newer desktop GitHub Release when available, null otherwise.
+  AppRelease? availableUpdate;
+  bool checkingAppUpdate = false;
+
+  /// True when a newer desktop release is available and has not been dismissed.
+  bool get showUpdateNotice =>
+      availableUpdate != null &&
+      settings.dismissedUpdateTag != availableUpdate!.tag;
+
+  /// Checks GitHub Releases for a newer desktop version of Rentgen.
+  Future<String> checkAppUpdate({bool silent = false}) async {
+    if (checkingAppUpdate) return 'Already checking for updates';
+    checkingAppUpdate = true;
+    if (!silent && !_closing) notifyListeners();
+    try {
+      final latest = await (_checkUpdateFn ?? AppUpdater.fetchLatest)(
+        proxyPort: _downloadProxy,
+      );
+      if (latest != null &&
+          AppUpdater.isNewer(latest.version, AppUpdater.currentVersion)) {
+        availableUpdate = latest;
+        if (!silent && settings.dismissedUpdateTag == latest.tag) {
+          settings.update((s) => s.dismissedUpdateTag = '');
+        }
+        logs.log(
+          LogLevel.info,
+          'update',
+          'new Rentgen release available: ${latest.tag}',
+        );
+        return 'Update available: ${latest.tag}';
+      }
+      availableUpdate = null;
+      return 'Rentgen v${AppUpdater.currentVersion} is up to date';
+    } catch (e) {
+      if (!silent) {
+        logs.log(LogLevel.warning, 'update', 'app update check failed: $e');
+      }
+      return 'Could not check for updates';
+    } finally {
+      checkingAppUpdate = false;
+      if (!_closing) notifyListeners();
+    }
+  }
+
+  /// Opens the newest release page in the user's browser.
+  Future<void> openAvailableUpdate() async {
+    final url = availableUpdate?.htmlUrl ?? AppUpdater.releasesPageUrl;
+    final ok = await (_openUrlFn ?? AppUpdater.openUrl)(url);
+    if (!ok) {
+      _say('Open $url in your browser');
+    }
+  }
+
+  /// Hides the sidebar update notice until an even newer release is published.
+  void dismissAvailableUpdate() {
+    final tag = availableUpdate?.tag;
+    if (tag == null) return;
+    settings.update((s) => s.dismissedUpdateTag = tag);
+    notifyListeners();
   }
 
   // ----------------------------------------------------------------- core

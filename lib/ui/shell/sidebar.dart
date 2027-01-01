@@ -89,6 +89,13 @@ class Sidebar extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (app.showUpdateNotice) ...[
+                          _UpdateNoticeCard(
+                            key: const Key('sidebar-update'),
+                            app: app,
+                          ),
+                          const SizedBox(height: 8),
+                        ],
                         // The connection block, watchdog and core activity stay
                         // on every page, so Xray's live state is always visible.
                         _StatusCard(
@@ -185,6 +192,87 @@ class _SidebarCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
       ),
       child: child,
+    );
+  }
+}
+
+/// Compact desktop notification shown in the sidebar when a newer GitHub
+/// Release of Rentgen is published. Clicking opens the release page.
+class _UpdateNoticeCard extends StatelessWidget {
+  const _UpdateNoticeCard({super.key, required this.app});
+  final AppController app;
+
+  @override
+  Widget build(BuildContext context) {
+    final release = app.availableUpdate;
+    if (release == null) return const SizedBox.shrink();
+
+    return Hoverable(
+      onTap: app.openAvailableUpdate,
+      builder: (context, hover, _) => AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.fromLTRB(11, 9, 8, 9),
+        decoration: BoxDecoration(
+          color: AppColors.primaryContainer.withValues(
+            alpha: hover ? 0.42 : 0.28,
+          ),
+          border: Border.all(
+            color: AppColors.primary.withValues(alpha: hover ? 0.72 : 0.45),
+          ),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                StatusDot(on: true),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    'Update available',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+                Tooltip(
+                  message: 'Dismiss update notification',
+                  child: Hoverable(
+                    onTap: app.dismissAvailableUpdate,
+                    builder: (context, closeHover, _) => Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: AppIcon(
+                        AppIcons.close,
+                        size: 13,
+                        color: closeHover
+                            ? AppColors.onSurface
+                            : AppColors.label,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${release.tag} · View release →',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: kMono.copyWith(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: AppColors.primary,
+                fontFeatures: kTabular,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

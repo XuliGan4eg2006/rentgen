@@ -223,6 +223,7 @@ class SettingsStore extends ChangeNotifier {
   bool dynamicColor = false;
   ServerSort defaultServerSort = ServerSort.fastest;
   String language = 'English';
+  String dismissedUpdateTag = '';
 
   Future<void> load() async {
     try {
@@ -303,6 +304,7 @@ class SettingsStore extends ChangeNotifier {
       defaultServerSort,
     );
     deviceId = p.getString('deviceId') ?? deviceId;
+    dismissedUpdateTag = p.getString('dismissedUpdateTag') ?? dismissedUpdateTag;
     _validateSettings();
     notifyListeners();
   }
@@ -354,6 +356,7 @@ class SettingsStore extends ChangeNotifier {
       ..setBool('showInMenuBar', showInMenuBar)
       ..setBool('dynamicColor', dynamicColor)
       ..setString('defaultServerSort', defaultServerSort.name)
-      ..setString('deviceId', deviceId);
+      ..setString('deviceId', deviceId)
+      ..setString('dismissedUpdateTag', dismissedUpdateTag);
   }
 }

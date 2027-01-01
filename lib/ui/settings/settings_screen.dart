@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_updater.dart';
 import '../../core/latency.dart';
 import '../../core/system_proxy.dart';
 import '../../models/server_sort.dart';
@@ -73,6 +74,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final msg = await app.checkCoreUpdate();
     if (!mounted) return;
     setState(() => _checkingCore = false);
+    showToast(context, msg);
+  }
+
+  Future<void> _checkAppUpdate() async {
+    if (app.availableUpdate != null) {
+      await app.openAvailableUpdate();
+      return;
+    }
+    final msg = await app.checkAppUpdate();
+    if (!mounted) return;
     showToast(context, msg);
   }
 
@@ -550,6 +561,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
             label: 'Material dynamic color',
             value: s.dynamicColor,
             onChanged: (v) => s.update((s) => s.dynamicColor = v),
+          ),
+        ),
+      if (!_isMobile)
+        _Row(
+          'Rentgen version',
+          description: app.availableUpdate != null
+              ? 'Installed v${AppUpdater.currentVersion} · ${app.availableUpdate!.tag} available'
+              : 'Installed v${AppUpdater.currentVersion}',
+          SmallButton(
+            label: app.availableUpdate != null
+                ? 'Open ${app.availableUpdate!.tag}'
+                : (app.checkingAppUpdate ? 'Checking…' : 'Check for updates'),
+            busy: app.checkingAppUpdate,
+            onTap: app.checkingAppUpdate ? null : _checkAppUpdate,
           ),
         ),
       if (!_isMobile)
