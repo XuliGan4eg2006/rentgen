@@ -6,7 +6,7 @@
 (() => {
   const REPO = 'XuliGan4eg2006/rentgen';
   const RELEASES_URL = `https://github.com/${REPO}/releases`;
-  const FALLBACK_TAG = 'v0.0.1-alpha';
+  const FALLBACK_TAG = 'v0.1.0';
   const XRAY_VERSION = '26.12.31';
 
   // ---------------- Interactive App State ----------------
