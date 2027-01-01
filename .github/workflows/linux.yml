@@ -133,6 +133,115 @@ jobs:
           echo "=== GLib 2.80+ symbol guard ==="
           ! nm -D /opt/rentgen/rentgen | grep -q "g_once_init_enter_pointer"
 
+      - name: Verify rootless Linux TUN mode on Ubuntu
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rentgen-tun-test
+          cp /opt/rentgen/data/xray-core/xray /tmp/rentgen-tun-test/xray
+          chmod 755 /tmp/rentgen-tun-test/xray
+
+          # Apply exact capabilities + loose rp_filter that Rentgen's Grant caps sets
+          sudo setcap cap_net_admin,cap_net_raw,cap_net_bind_service+ep /tmp/rentgen-tun-test/xray
+          getcap /tmp/rentgen-tun-test/xray
+          for f in /proc/sys/net/ipv4/conf/*/rp_filter; do
+            case "$f" in */lo/rp_filter) continue ;; esac
+            if [ "$(cat "$f" 2>/dev/null)" = "1" ]; then
+              echo 2 | sudo tee "$f" >/dev/null
+            fi
+          done
+
+          cat > /tmp/rentgen-tun-test/config.json <<'EOF'
+          {
+            "log": { "loglevel": "info" },
+            "stats": {},
+            "policy": {
+              "system": {
+                "statsInboundUplink": true,
+                "statsInboundDownlink": true,
+                "statsOutboundUplink": true,
+                "statsOutboundDownlink": true
+              }
+            },
+            "metrics": { "tag": "metrics", "listen": "127.0.0.1:19812" },
+            "inbounds": [
+              {
+                "tag": "tun",
+                "protocol": "tun",
+                "settings": {
+                  "name": "rentgen0",
+                  "mtu": 1500,
+                  "gateway": ["172.19.0.1/30"],
+                  "autoSystemRoutingTable": ["0.0.0.0/1", "128.0.0.0/1"],
+                  "autoOutboundsInterface": "auto"
+                },
+                "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"] }
+              },
+              {
+                "tag": "socks",
+                "listen": "127.0.0.1",
+                "port": 19808,
+                "protocol": "socks",
+                "settings": { "udp": true, "auth": "noauth" }
+              }
+            ],
+            "outbounds": [
+              { "tag": "direct", "protocol": "freedom" }
+            ]
+          }
+          EOF
+
+          # Launch Xray as NON-ROOT user (relies solely on setcap!)
+          /tmp/rentgen-tun-test/xray run -c /tmp/rentgen-tun-test/config.json > /tmp/rentgen-tun-test/xray.log 2>&1 &
+          XRAY_PID=$!
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "=== Xray TUN log (failure rc=$rc) ==="
+              cat /tmp/rentgen-tun-test/xray.log || true
+            fi
+            kill -TERM "$XRAY_PID" 2>/dev/null || true
+            wait "$XRAY_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          for i in $(seq 1 30); do
+            if ip addr show rentgen0 2>/dev/null | grep -q "172.19.0.1/30"; then
+              break
+            fi
+            sleep 0.2
+          done
+
+          echo "=== TUN interface & routes ==="
+          ip addr show rentgen0
+          ip route show dev rentgen0
+          ip addr show rentgen0 | grep -q "172.19.0.1/30"
+          ip route show dev rentgen0 | grep -q "0.0.0.0/1"
+          ip route show dev rentgen0 | grep -q "128.0.0.0/1"
+
+          echo "=== Live unproxied HTTPS request routed through rentgen0 ==="
+          curl -4 -fsS --max-time 15 https://api.github.com/zen
+          echo ""
+
+          echo "=== Verify Xray TUN inbound carried traffic ==="
+          VARS="$(curl -fsS http://127.0.0.1:19812/debug/vars)"
+          python3 -c '
+          import json, sys
+          d = json.loads(sys.argv[1])
+          tun = d.get("stats", {}).get("inbound", {}).get("tun", {})
+          print("TUN stats:", tun)
+          assert tun.get("uplink", 0) > 0, f"expected tun uplink > 0, got {tun}"
+          assert tun.get("downlink", 0) > 0, f"expected tun downlink > 0, got {tun}"
+          ' "$VARS"
+
+          echo "=== Clean SIGTERM teardown ==="
+          kill -TERM "$XRAY_PID"
+          wait "$XRAY_PID" || true
+          trap - EXIT
+          sleep 0.5
+          ! ip link show rentgen0 2>/dev/null
+          ! ip route show | grep -q "rentgen0"
+          echo "Linux rootless TUN verification passed!"
+
       - name: Upload
         uses: actions/upload-artifact@v4
         with:

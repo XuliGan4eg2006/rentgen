@@ -137,8 +137,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _Row(
           'TUN permissions',
           description: app.linuxTunCapsGranted
-              ? 'CAP_NET_ADMIN granted on Xray-core — TUN mode ready without root'
-              : 'Grant CAP_NET_ADMIN to Xray-core for TUN mode (asks for password)',
+              ? 'CAP_NET_ADMIN & routing ready — TUN mode works without root'
+              : 'Grant CAP_NET_ADMIN & configure rp_filter for TUN mode (asks for password)',
           SmallButton(
             label: app.grantingLinuxTunCaps
                 ? 'Authorizing…'

@@ -252,22 +252,80 @@ Map<String, dynamic> buildRunConfig(Server server, BuildOptions o) {
   return config;
 }
 
-/// Produces the config passed to macOS `PacketTunnelProvider` (`LibXray`),
-/// adding the single `tun` inbound required by the system extension.
-Map<String, dynamic> buildTunConfig(Server server, BuildOptions o) {
+/// Produces the config passed to TUN backends:
+/// - On Android/iOS/macOS (`linuxAutoRoute: false`), the OS VPN extension
+///   configures the TUN interface IP/routes natively and hands the fd to Xray.
+/// - On Linux desktop (`linuxAutoRoute: true`), Xray-core creates `rentgen0`,
+///   assigns `gateway`, installs split-default routes (`0.0.0.0/1`,
+///   `128.0.0.0/1`) so every app routes into TUN without overriding the
+///   physical `0.0.0.0/0` route, and sets `autoOutboundsInterface: "auto"` to
+///   bind Xray's own sockets to the physical NIC via `SO_BINDTODEVICE`.
+Map<String, dynamic> buildTunConfig(
+  Server server,
+  BuildOptions o, {
+  bool linuxAutoRoute = false,
+  bool includeIpv6 = false,
+}) {
   final c = buildRunConfig(server, o);
   final inbounds = ((c['inbounds'] as List?) ?? const [])
       .whereType<Map>()
       .map((m) => m.cast<String, dynamic>())
       .where((m) => m['protocol'] != 'tun')
       .toList();
+
+  final proxyInboundTags = <String>{
+    for (final ib in inbounds)
+      if ((ib['protocol'] == 'socks' || ib['protocol'] == 'http') &&
+          ib['tag'] != null &&
+          ib['tag'].toString().isNotEmpty)
+        ib['tag'].toString(),
+  };
+
+  final tunSettings = <String, dynamic>{
+    'name': linuxAutoRoute ? 'rentgen0' : 'tun0',
+    'mtu': 1500,
+    if (linuxAutoRoute) ...{
+      'gateway': [
+        '172.19.0.1/30',
+        if (includeIpv6) 'fdfe:dcba:9876::1/126',
+      ],
+      'autoSystemRoutingTable': [
+        '0.0.0.0/1',
+        '128.0.0.0/1',
+        if (includeIpv6) ...['::/1', '8000::/1'],
+      ],
+      'autoOutboundsInterface': 'auto',
+    },
+  };
+
   inbounds.insert(0, {
     'tag': 'tun',
     'protocol': 'tun',
-    'settings': {'name': 'tun0', 'mtu': 1500},
+    'settings': tunSettings,
     'sniffing': _sniffing(o.settings),
   });
   c['inbounds'] = inbounds;
+
+  // If a JSON profile scopes routing rules to its user-facing socks/http
+  // inbound tags, include `tun` in those rules too so TUN traffic uses the
+  // same proxy/balancer routing path.
+  final routing = c['routing'];
+  if (routing is Map && proxyInboundTags.isNotEmpty) {
+    final rules = routing['rules'];
+    if (rules is List) {
+      for (final raw in rules) {
+        if (raw is! Map) continue;
+        final tags = raw['inboundTag'];
+        if (tags is List) {
+          final tagStrings = tags.map((t) => t.toString()).toList();
+          if (!tagStrings.contains('tun') &&
+              tagStrings.any(proxyInboundTags.contains)) {
+            raw['inboundTag'] = [...tagStrings, 'tun'];
+          }
+        }
+      }
+    }
+  }
   return c;
 }
 

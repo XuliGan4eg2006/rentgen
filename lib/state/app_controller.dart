@@ -529,12 +529,18 @@ class AppController extends ChangeNotifier {
             );
           }
         }
-        final config = buildTunConfig(server, opts);
+        final includeIpv6 = LinuxTunCaps.hasIpv6DefaultRoute();
+        final config = buildTunConfig(
+          server,
+          opts,
+          linuxAutoRoute: true,
+          includeIpv6: includeIpv6,
+        );
         _activeRunConfig = config;
         logs.log(
           LogLevel.info,
           'tun',
-          'starting Linux TUN for ${server.name} (${server.stack})',
+          'starting Linux TUN (rentgen0${includeIpv6 ? ', IPv4+IPv6' : ', IPv4'}) for ${server.name} (${server.stack})',
         );
         await _core.start(
           config,
@@ -1607,12 +1613,12 @@ class AppController extends ChangeNotifier {
   /// True while waiting for the Linux `pkexec` password prompt to complete.
   bool grantingLinuxTunCaps = false;
 
-  /// Re-checks `getcap` on the installed Linux `xray` binary.
+  /// Re-checks `getcap` and `rp_filter` readiness for Linux rootless TUN mode.
   Future<void> refreshLinuxTunCaps() async {
     if (kIsWeb || !Platform.isLinux || paths == null) return;
-    final has = await LinuxTunCaps.hasCapabilities(paths!.xrayBinary);
-    if (has != linuxTunCapsGranted) {
-      linuxTunCapsGranted = has;
+    final ready = await LinuxTunCaps.isTunReady(paths!.xrayBinary);
+    if (ready != linuxTunCapsGranted) {
+      linuxTunCapsGranted = ready;
       if (!_closing) notifyListeners();
     }
   }
