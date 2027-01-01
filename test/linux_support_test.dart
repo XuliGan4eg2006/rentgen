@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rentgen/core/core_installer.dart';
+import 'package:rentgen/core/linux_tun_caps.dart';
 import 'package:rentgen/core/paths.dart';
 import 'package:rentgen/core/system_proxy.dart';
 
@@ -57,5 +58,113 @@ void main() {
     await File('${bundleDir.path}/VERSION').writeAsString('27.1.1\n');
     expect(await installer.seedFromBundle(), isTrue);
     expect(File(paths.xrayBinary).readAsStringSync(), contains('v2'));
+  });
+
+  group('LinuxTunCaps', () {
+    test('parseGetcapOutput handles legacy and modern libcap formats', () {
+      expect(
+        LinuxTunCaps.parseGetcapOutput(
+          '/home/u/.local/share/rentgen/core/xray = cap_net_bind_service,cap_net_admin,cap_net_raw+ep\n',
+        ),
+        isTrue,
+      );
+      expect(
+        LinuxTunCaps.parseGetcapOutput(
+          '/home/u/.local/share/rentgen/core/xray cap_net_bind_service,cap_net_admin,cap_net_raw=ep\n',
+        ),
+        isTrue,
+      );
+      expect(
+        LinuxTunCaps.parseGetcapOutput(
+          '/home/u/.local/share/rentgen/core/xray cap_net_admin=eip cap_net_bind_service=ep\n',
+        ),
+        isTrue,
+      );
+      // Missing cap_net_admin
+      expect(
+        LinuxTunCaps.parseGetcapOutput(
+          '/home/u/.local/share/rentgen/core/xray cap_net_bind_service=ep\n',
+        ),
+        isFalse,
+      );
+      // Missing effective bit (`+p` only)
+      expect(
+        LinuxTunCaps.parseGetcapOutput(
+          '/home/u/.local/share/rentgen/core/xray cap_net_admin,cap_net_bind_service=p\n',
+        ),
+        isFalse,
+      );
+      expect(LinuxTunCaps.parseGetcapOutput(''), isFalse);
+    });
+
+    test('grantCapabilities runs pkexec setcap and verifies via getcap', () async {
+      final tmp = await Directory.systemTemp.createTemp('rentgen-caps-');
+      addTearDown(() => tmp.delete(recursive: true));
+      final xray = File('${tmp.path}/xray')..writeAsStringSync('bin');
+
+      var granted = false;
+      final invoked = <(String, List<String>)>[];
+      Future<ProcessResult> fakeRun(String exe, List<String> args) async {
+        invoked.add((exe, args));
+        if (exe == '/usr/bin/pkexec') {
+          granted = true;
+          return ProcessResult(0, 0, '', '');
+        }
+        if (exe == '/usr/sbin/getcap') {
+          return ProcessResult(
+            0,
+            0,
+            granted
+                ? '${xray.path} cap_net_admin,cap_net_bind_service,cap_net_raw=ep\n'
+                : '',
+            '',
+          );
+        }
+        return ProcessResult(0, 1, '', 'unexpected');
+      }
+
+      expect(
+        await LinuxTunCaps.hasCapabilities(
+          xray.path,
+          run: fakeRun,
+          getcapPath: '/usr/sbin/getcap',
+        ),
+        isFalse,
+      );
+
+      invoked.clear();
+      final res = await LinuxTunCaps.grantCapabilities(
+        xray.path,
+        run: fakeRun,
+        pkexecPath: '/usr/bin/pkexec',
+        setcapPath: '/usr/sbin/setcap',
+        getcapPath: '/usr/sbin/getcap',
+      );
+      expect(res.ok, isTrue);
+      expect(invoked.first.$1, '/usr/bin/pkexec');
+      expect(invoked.first.$2, [
+        '/usr/sbin/setcap',
+        LinuxTunCaps.requiredCapSpec,
+        xray.path,
+      ]);
+      expect(
+        await LinuxTunCaps.hasCapabilities(
+          xray.path,
+          run: fakeRun,
+          getcapPath: '/usr/sbin/getcap',
+        ),
+        isTrue,
+      );
+
+      // Cancelled password prompt (pkexec exit 126)
+      final cancelled = await LinuxTunCaps.grantCapabilities(
+        xray.path,
+        run: (exe, args) async => ProcessResult(0, 126, '', 'dismissed'),
+        pkexecPath: '/usr/bin/pkexec',
+        setcapPath: '/usr/sbin/setcap',
+        getcapPath: '/usr/sbin/getcap',
+      );
+      expect(cancelled.outcome, LinuxCapsOutcome.cancelled);
+    });
   });
 }

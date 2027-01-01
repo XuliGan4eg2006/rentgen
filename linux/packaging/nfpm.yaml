@@ -51,13 +51,16 @@ overrides:
       - libgtk-3-0 | libgtk-3-0t64
       - libglib2.0-0 | libglib2.0-0t64
       - ca-certificates
+      - libcap2-bin
   rpm:
     depends:
       - gtk3
       - glib2
       - ca-certificates
+      - libcap
   archlinux:
     depends:
       - gtk3
       - glib2
       - ca-certificates
+      - libcap

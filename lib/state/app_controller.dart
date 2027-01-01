@@ -13,6 +13,7 @@ import '../core/core_installer.dart';
 import '../core/geo.dart';
 import '../core/http.dart';
 import '../core/latency.dart';
+import '../core/linux_tun_caps.dart';
 import '../core/native_tun.dart';
 import '../core/paths.dart';
 import '../core/platform_integration.dart';
@@ -187,6 +188,7 @@ class AppController extends ChangeNotifier {
         logs.log(LogLevel.info, 'core', 'prepared bundled Xray-core');
       }
       coreVersion = await installer?.installedVersion();
+      await refreshLinuxTunCaps();
     }
     notifyListeners();
 
@@ -510,6 +512,20 @@ class AppController extends ChangeNotifier {
           await installCore();
           if (!installer!.isInstalled) {
             throw CoreStartException('Xray-core is not installed');
+          }
+        }
+        await refreshLinuxTunCaps();
+        if (!linuxTunCapsGranted) {
+          logs.log(
+            LogLevel.info,
+            'tun',
+            'Xray-core lacks TUN capabilities — requesting elevation via pkexec',
+          );
+          final granted = await grantLinuxTunCaps();
+          if (!granted) {
+            throw CoreStartException(
+              'TUN permissions were not granted — enter your password to allow TUN or switch to System proxy',
+            );
           }
         }
         final config = buildTunConfig(server, opts);
@@ -1583,6 +1599,66 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Whether the Linux `xray` binary currently has `CAP_NET_ADMIN` +
+  /// `CAP_NET_BIND_SERVICE` file capabilities for rootless TUN mode.
+  bool linuxTunCapsGranted = false;
+
+  /// True while waiting for the Linux `pkexec` password prompt to complete.
+  bool grantingLinuxTunCaps = false;
+
+  /// Re-checks `getcap` on the installed Linux `xray` binary.
+  Future<void> refreshLinuxTunCaps() async {
+    if (kIsWeb || !Platform.isLinux || paths == null) return;
+    final has = await LinuxTunCaps.hasCapabilities(paths!.xrayBinary);
+    if (has != linuxTunCapsGranted) {
+      linuxTunCapsGranted = has;
+      if (!_closing) notifyListeners();
+    }
+  }
+
+  /// Grants TUN capabilities to the Linux `xray` binary via `pkexec setcap`
+  /// (triggers the desktop password prompt). Returns true if capabilities are
+  /// granted and verified.
+  Future<bool> grantLinuxTunCaps() async {
+    if (kIsWeb || !Platform.isLinux || paths == null) return false;
+    if (grantingLinuxTunCaps) return false;
+    grantingLinuxTunCaps = true;
+    notifyListeners();
+    try {
+      if (installer != null && !installer!.isInstalled) {
+        await installer!.seedFromBundle();
+      }
+      if (installer != null && !installer!.isInstalled) {
+        await installCore();
+      }
+      final res = await LinuxTunCaps.grantCapabilities(paths!.xrayBinary);
+      linuxTunCapsGranted = res.ok;
+      switch (res.outcome) {
+        case LinuxCapsOutcome.granted:
+          logs.log(
+            LogLevel.info,
+            'tun',
+            'granted Linux TUN capabilities (${LinuxTunCaps.requiredCapSpec})',
+          );
+          _say('TUN permissions granted');
+        case LinuxCapsOutcome.cancelled:
+          logs.log(LogLevel.warning, 'tun', 'TUN permission prompt cancelled');
+          _say(res.message ?? 'Password prompt cancelled');
+        case LinuxCapsOutcome.failed:
+          logs.log(
+            LogLevel.error,
+            'tun',
+            'failed to grant TUN capabilities: ${res.message}',
+          );
+          _say(res.message ?? 'Could not grant TUN permissions');
+      }
+      return res.ok;
+    } finally {
+      grantingLinuxTunCaps = false;
+      if (!_closing) notifyListeners();
+    }
+  }
+
   // ----------------------------------------------------------------- core
 
   int? get _downloadProxy => isConnected ? settings.httpPort : null;
@@ -1608,6 +1684,7 @@ class AppController extends ChangeNotifier {
         },
       );
       coreVersion = await inst.installedVersion();
+      await refreshLinuxTunCaps();
       logs.log(LogLevel.info, 'core', 'installed Xray-core $coreVersion');
       _say('Xray-core $coreVersion installed');
     } catch (e) {

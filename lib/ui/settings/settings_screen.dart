@@ -78,12 +78,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _setMode(ConnectionMode m) {
     s.update((s) => s.mode = m);
     if (m == ConnectionMode.tun) {
-      showToast(
-        context,
-        !kIsWeb && Platform.isLinux
-            ? 'Linux TUN mode requires elevated CAP_NET_ADMIN; System proxy works without root'
-            : 'Native TUN uses macOS VPN extension (requires signed build — see docs/native-vpn.md)',
-      );
+      if (!kIsWeb && Platform.isLinux) {
+        if (!app.linuxTunCapsGranted) {
+          showToast(
+            context,
+            'TUN mode needs CAP_NET_ADMIN — click Grant caps or connect to enter your password',
+          );
+        }
+      } else {
+        showToast(
+          context,
+          'Native TUN uses macOS VPN extension (requires signed build — see docs/native-vpn.md)',
+        );
+      }
     }
   }
 
@@ -123,6 +130,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
             selected: s.mode,
             label: (m) => m.label,
             onChanged: _setMode,
+          ),
+        ),
+      if (!kIsWeb && Platform.isLinux)
+        _Row(
+          'TUN permissions',
+          description: app.linuxTunCapsGranted
+              ? 'CAP_NET_ADMIN granted on Xray-core — TUN mode ready without root'
+              : 'Grant CAP_NET_ADMIN to Xray-core for TUN mode (asks for password)',
+          SmallButton(
+            label: app.grantingLinuxTunCaps
+                ? 'Authorizing…'
+                : (app.linuxTunCapsGranted ? 'Granted ✓' : 'Grant caps'),
+            busy: app.grantingLinuxTunCaps,
+            onTap: app.grantingLinuxTunCaps ? null : app.grantLinuxTunCaps,
           ),
         ),
       _Row(
