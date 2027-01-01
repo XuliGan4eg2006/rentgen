@@ -26,7 +26,7 @@ class AppRelease {
 /// release page in the OS browser when the user clicks the notification.
 abstract final class AppUpdater {
   /// Kept in sync with `pubspec.yaml` (enforced by `test/app_updater_test.dart`).
-  static const currentVersion = '0.1.0';
+  static const currentVersion = '0.1.1';
   static const repo = 'XuliGan4eg2006/rentgen';
 
   static final latestReleaseApi = Uri.parse(
