@@ -173,7 +173,7 @@ class AndroidXrayCore implements ProxyCore {
     inbounds.insert(0, {
       'tag': 'tun',
       'protocol': 'tun',
-      'settings': {'mtu': 1500},
+      'settings': {'name': 'tun0', 'mtu': 1500},
       'sniffing': {
         'enabled': true,
         'destOverride': ['http', 'tls', 'quic'],

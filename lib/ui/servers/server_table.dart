@@ -83,6 +83,7 @@ class ServerTable extends StatelessWidget {
           ),
         );
 
+        final compact = c.maxWidth < _minTableWidth;
         final body = rows.isEmpty
             ? const Padding(
                 padding: EdgeInsets.symmetric(vertical: 40),
@@ -103,6 +104,7 @@ class ServerTable extends StatelessWidget {
                 itemBuilder: (context, i) => _ServerRow(
                   key: ValueKey(rows[i].id),
                   server: rows[i],
+                  compact: compact,
                   last: i == rows.length - 1,
                   inspected: rows[i].id == inspectedId,
                   active: rows[i].id == app.selected?.id,
@@ -157,26 +159,27 @@ class ServerTable extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              decoration: const BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(color: AppColors.sidebarBorder),
+            if (!compact)
+              Container(
+                decoration: const BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: AppColors.sidebarBorder),
+                  ),
+                ),
+                child: _Cols(
+                  height: 32,
+                  cells: [
+                    const SizedBox(),
+                    header('NAME'),
+                    header('PROTOCOL'),
+                    header('TRANSPORT'),
+                    header('SECURITY'),
+                    header('ADDRESS'),
+                    header('PING', right: true),
+                    const SizedBox(),
+                  ],
                 ),
               ),
-              child: _Cols(
-                height: 32,
-                cells: [
-                  const SizedBox(),
-                  header('NAME'),
-                  header('PROTOCOL'),
-                  header('TRANSPORT'),
-                  header('SECURITY'),
-                  header('ADDRESS'),
-                  header('PING', right: true),
-                  const SizedBox(),
-                ],
-              ),
-            ),
             Flexible(child: body),
           ],
         );
@@ -188,12 +191,7 @@ class ServerTable extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: AppColors.sidebarBorder),
           ),
-          child: c.maxWidth >= _minTableWidth
-              ? table
-              : SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SizedBox(width: _minTableWidth, child: table),
-                ),
+          child: table,
         );
       },
     );
@@ -204,6 +202,7 @@ class _ServerRow extends StatefulWidget {
   const _ServerRow({
     super.key,
     required this.server,
+    required this.compact,
     required this.last,
     required this.inspected,
     required this.active,
@@ -216,6 +215,7 @@ class _ServerRow extends StatefulWidget {
   });
 
   final Server server;
+  final bool compact;
   final bool last;
   final bool inspected;
   final bool active;
@@ -252,46 +252,116 @@ class _ServerRowState extends State<_ServerRow> {
     Widget text(String t, [TextStyle style = cell]) =>
         Text(t, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
 
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _handleTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          decoration: BoxDecoration(
-            color: widget.inspected
-                ? AppColors.primary.withValues(alpha: 0.10)
-                : _hover
-                ? Colors.white.withValues(alpha: 0.03)
-                : Colors.transparent,
-            border: widget.last
-                ? null
-                : const Border(
-                    bottom: BorderSide(color: AppColors2.rowDivider),
+    final activeDot = widget.active
+        ? (widget.connected
+              ? const StatusDot(on: true)
+              : Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: AppColors.disabledPin,
+                      width: 1.5,
+                    ),
                   ),
+                ))
+        : const SizedBox();
+
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        _RowIconButton(
+          tooltip: s.favorite ? 'Remove from favorites' : 'Add to favorites',
+          onTap: widget.onStar,
+          child: AppIcon(
+            AppIcons.star,
+            size: 16,
+            filled: s.favorite,
+            color: s.favorite ? AppColors2.warning : AppColors.disabledDot,
           ),
-          child: _Cols(
+        ),
+        const SizedBox(width: 2),
+        AppMenu(
+          alignRight: true,
+          minWidth: 170,
+          items: widget.menu,
+          builder: (context, open, toggle) => _RowIconButton(
+            tooltip: 'More actions for ${s.name}',
+            onTap: toggle,
+            forceHover: open,
+            child: const AppIcon(
+              AppIcons.more,
+              size: 16,
+              color: AppColors.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
+    );
+
+    final rowContent = widget.compact
+        ? Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                if (widget.active) ...[activeDot, const SizedBox(width: 8)],
+                Container(
+                  width: 30,
+                  height: 30,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AppColors2.avatarSmall,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    s.countryCode ?? '··',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      text(
+                        s.shortName,
+                        TextStyle(
+                          fontSize: 13.5,
+                          color: AppColors.onSurface,
+                          fontWeight: widget.active
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      text(
+                        '${s.stack} · ${s.endpoint}',
+                        const TextStyle(fontSize: 11.5, color: AppColors.label),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                PingIndicator(
+                  server: s,
+                  status: widget.pingStatus,
+                  fontSize: 12,
+                ),
+                const SizedBox(width: 4),
+                actions,
+              ],
+            ),
+          )
+        : _Cols(
             cells: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: widget.active
-                    ? (widget.connected
-                          ? const StatusDot(on: true)
-                          : Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: AppColors.disabledPin,
-                                  width: 1.5,
-                                ),
-                              ),
-                            ))
-                    : const SizedBox(),
-              ),
+              Align(alignment: Alignment.centerLeft, child: activeDot),
               Row(
                 children: [
                   Container(
@@ -340,43 +410,31 @@ class _ServerRowState extends State<_ServerRow> {
                 alignment: Alignment.centerRight,
                 child: PingIndicator(server: s, status: widget.pingStatus),
               ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  _RowIconButton(
-                    tooltip: s.favorite
-                        ? 'Remove from favorites'
-                        : 'Add to favorites',
-                    onTap: widget.onStar,
-                    child: AppIcon(
-                      AppIcons.star,
-                      size: 16,
-                      filled: s.favorite,
-                      color: s.favorite
-                          ? AppColors2.warning
-                          : AppColors.disabledDot,
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  AppMenu(
-                    alignRight: true,
-                    minWidth: 170,
-                    items: widget.menu,
-                    builder: (context, open, toggle) => _RowIconButton(
-                      tooltip: 'More actions for ${s.name}',
-                      onTap: toggle,
-                      forceHover: open,
-                      child: const AppIcon(
-                        AppIcons.more,
-                        size: 16,
-                        color: AppColors.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              actions,
             ],
+          );
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _handleTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          decoration: BoxDecoration(
+            color: widget.inspected
+                ? AppColors.primary.withValues(alpha: 0.10)
+                : _hover
+                ? Colors.white.withValues(alpha: 0.03)
+                : Colors.transparent,
+            border: widget.last
+                ? null
+                : const Border(
+                    bottom: BorderSide(color: AppColors2.rowDivider),
+                  ),
           ),
+          child: rowContent,
         ),
       ),
     );

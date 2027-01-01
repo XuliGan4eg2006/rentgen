@@ -264,7 +264,7 @@ Map<String, dynamic> buildTunConfig(Server server, BuildOptions o) {
   inbounds.insert(0, {
     'tag': 'tun',
     'protocol': 'tun',
-    'settings': {'mtu': 1500},
+    'settings': {'name': 'tun0', 'mtu': 1500},
     'sniffing': _sniffing(o.settings),
   });
   c['inbounds'] = inbounds;

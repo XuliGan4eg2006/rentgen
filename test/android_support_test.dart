@@ -110,6 +110,7 @@ void main() {
       final inbounds = (sent['inbounds'] as List).cast<Map<String, dynamic>>();
       expect(inbounds.first['protocol'], 'tun');
       expect(inbounds.first['tag'], 'tun');
+      expect((inbounds.first['settings'] as Map)['name'], 'tun0');
 
       final outbound = ((sent['outbounds'] as List).first as Map).cast<String, dynamic>();
       final settings = (outbound['settings'] as Map).cast<String, dynamic>();

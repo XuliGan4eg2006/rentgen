@@ -273,14 +273,14 @@ class RentgenVpnService : VpnService() {
             val ib = inbounds.optJSONObject(i) ?: continue
             if (ib.optString("protocol") == "tun") {
                 hasTun = true
-                ib.put("settings", JSONObject().put("mtu", 1500))
+                ib.put("settings", JSONObject().put("name", "tun0").put("mtu", 1500))
             }
         }
         if (!hasTun) {
             val tun = JSONObject()
                 .put("tag", "tun")
                 .put("protocol", "tun")
-                .put("settings", JSONObject().put("mtu", 1500))
+                .put("settings", JSONObject().put("name", "tun0").put("mtu", 1500))
                 .put(
                     "sniffing",
                     JSONObject()

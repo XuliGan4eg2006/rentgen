@@ -616,6 +616,14 @@ class AppiumSessionClient:
             {"orientation": orientation.upper()},
         )
 
+    def set_clipboard(self, session_id: str, text: str) -> Any:
+        encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        return self._rest.request_json(
+            "POST",
+            f"/session/{session_id}/appium/device/set_clipboard",
+            {"content": encoded, "contentType": "plaintext"},
+        )
+
     def logcat(self, session_id: str) -> list[dict[str, Any]]:
         res = self._rest.request_json(
             "POST", f"/session/{session_id}/se/log", {"type": "logcat"}
@@ -772,6 +780,13 @@ def cmd_device_rotate(args: argparse.Namespace) -> int:
     sid = _load_session_id(args)
     _make_appium_client(args).set_orientation(sid, args.orientation)
     print(f"Set orientation to {args.orientation.upper()}")
+    return 0
+
+
+def cmd_device_clipboard(args: argparse.Namespace) -> int:
+    sid = _load_session_id(args)
+    _make_appium_client(args).set_clipboard(sid, args.text)
+    print(f"Set device clipboard ({len(args.text)} chars)")
     return 0
 
 
@@ -1132,6 +1147,10 @@ def build_parser() -> argparse.ArgumentParser:
     d_rot = dsub.add_parser("rotate", help="Set screen orientation")
     d_rot.add_argument("orientation", choices=("PORTRAIT", "LANDSCAPE"))
     d_rot.set_defaults(func=cmd_device_rotate)
+
+    d_clip = dsub.add_parser("clipboard", help="Set Android device clipboard text")
+    d_clip.add_argument("text")
+    d_clip.set_defaults(func=cmd_device_clipboard)
 
     d_log = dsub.add_parser("logcat", help="Read live Android logcat from device")
     d_log.add_argument("--tail", type=int, default=120)

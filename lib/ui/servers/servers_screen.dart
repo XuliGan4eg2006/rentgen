@@ -226,45 +226,25 @@ class _ServersScreenState extends State<ServersScreen> {
             Expanded(
               child: LayoutBuilder(
                 builder: (context, c) {
-                  final filters = Row(
-                    children: [
-                      Flexible(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Segmented<String>(
-                            values: _filters,
-                            selected: _filter,
-                            label: _filterLabel,
-                            onChanged: (f) => setState(() => _filter = f),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      PopupSelect<ServerSort>(
-                        values: ServerSort.values,
-                        selected: _sort,
-                        label: (sort) => sort.label,
-                        onChanged: (sort) => setState(() => _sort = sort),
-                      ),
-                      const SizedBox(width: 12),
-                      if (info.isNotEmpty)
-                        Flexible(
-                          child: Tooltip(
-                            message: sub?.lastError ?? info,
-                            child: Text(
-                              info,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppColors.label,
-                              ),
-                            ),
-                          ),
-                        ),
-                      if (sub != null) ...[
-                        const SizedBox(width: 6),
-                        AppMenu(
+                  final compact = c.maxWidth < 680;
+                  final segWidget = SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Segmented<String>(
+                      values: _filters,
+                      selected: _filter,
+                      label: _filterLabel,
+                      onChanged: (f) => setState(() => _filter = f),
+                    ),
+                  );
+                  final sortWidget = PopupSelect<ServerSort>(
+                    values: ServerSort.values,
+                    selected: _sort,
+                    label: (sort) => sort.label,
+                    onChanged: (sort) => setState(() => _sort = sort),
+                  );
+                  final subMenu = sub == null
+                      ? null
+                      : AppMenu(
                           alignRight: true,
                           items: [
                             AppMenuItem(
@@ -299,10 +279,57 @@ class _ServersScreenState extends State<ServersScreen> {
                             active: open,
                             onTap: toggle,
                           ),
-                        ),
-                      ],
-                    ],
-                  );
+                        );
+                  final infoWidget = info.isEmpty
+                      ? null
+                      : Tooltip(
+                          message: sub?.lastError ?? info,
+                          child: Text(
+                            info,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.label,
+                            ),
+                          ),
+                        );
+
+                  final filters = compact
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            segWidget,
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                sortWidget,
+                                if (infoWidget != null) ...[
+                                  const SizedBox(width: 10),
+                                  Expanded(child: infoWidget),
+                                ] else
+                                  const Spacer(),
+                                if (subMenu != null) ...[
+                                  const SizedBox(width: 6),
+                                  subMenu,
+                                ],
+                              ],
+                            ),
+                          ],
+                        )
+                      : Row(
+                          children: [
+                            Flexible(child: segWidget),
+                            const SizedBox(width: 12),
+                            sortWidget,
+                            const SizedBox(width: 12),
+                            if (infoWidget != null) Flexible(child: infoWidget),
+                            if (subMenu != null) ...[
+                              const SizedBox(width: 6),
+                              subMenu,
+                            ],
+                          ],
+                        );
 
                   if (app.servers.isEmpty) {
                     return Center(

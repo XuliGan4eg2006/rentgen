@@ -42,15 +42,23 @@ class _DialogFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      type: MaterialType.transparency,
-      child: SizedBox(
-        width: width,
-        child: Glass(
-          color: const Color(0xF7141B1C),
-          borderColor: AppColors.outlineStrong,
-          padding: const EdgeInsets.all(20),
-          child: child,
+    final mq = MediaQuery.of(context);
+    final bottomInset = mq.viewInsets.bottom;
+    final maxH = (mq.size.height - bottomInset - 32).clamp(200.0, 900.0);
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 140),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 16),
+      child: Material(
+        type: MaterialType.transparency,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: width, maxHeight: maxH),
+          child: Glass(
+            color: const Color(0xF7141B1C),
+            borderColor: AppColors.outlineStrong,
+            padding: const EdgeInsets.all(20),
+            child: SingleChildScrollView(child: child),
+          ),
         ),
       ),
     );
