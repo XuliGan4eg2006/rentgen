@@ -117,7 +117,12 @@ def build_desktop_binary(
             target.chmod(0o755)
     else:
         goos = {"linux": "linux", "macos": "darwin", "windows": "windows"}[platform]
-        goarch = {"x64": "amd64", "amd64": "amd64", "arm64": "arm64"}[arch]
+        goarch = {
+            "x64": "amd64",
+            "x86_64": "amd64",
+            "amd64": "amd64",
+            "arm64": "arm64",
+        }[arch]
         go_build_xray(submodule_dir, goos=goos, goarch=goarch, out_binary=target)
 
     print(

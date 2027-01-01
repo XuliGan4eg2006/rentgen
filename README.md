@@ -38,7 +38,7 @@ Download either the Inno Setup installer (`rentgen-*-windows-x64-setup.exe`) or 
 
 ### macOS
 
-Download `rentgen-macos-*.zip` (universal Apple Silicon + Intel, bundling a universal `xray` binary). Since the build is ad-hoc signed rather than notarized with an Apple Developer certificate, move `rentgen.app` to `/Applications` and clear the quarantine attribute before first launch:
+Download `rentgen-macos-*-arm64.zip` (Apple Silicon M1–M4) or `rentgen-macos-*-x86_64.zip` (Intel), each bundling a native `xray` binary. Since the build is ad-hoc signed rather than notarized with an Apple Developer certificate, move `rentgen.app` to `/Applications` and clear the quarantine attribute before first launch:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/rentgen.app

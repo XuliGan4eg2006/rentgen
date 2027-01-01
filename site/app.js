@@ -342,13 +342,19 @@
       macos: {
         items: [
           {
-            title: 'macOS Universal (.zip)',
-            sub: 'Apple Silicon (M1–M4) & Intel · bundled universal Xray-core',
-            match: /rentgen-macos-.*\.zip$/i,
-            fallbackName: `rentgen-macos-${tag}.zip`,
+            title: 'macOS Apple Silicon (.zip)',
+            sub: 'arm64 · M1–M4 Macs · bundled native Xray-core',
+            match: /rentgen-macos-.*-arm64\.zip$/i,
+            fallbackName: `rentgen-macos-${tag}-arm64.zip`,
+          },
+          {
+            title: 'macOS Intel (.zip)',
+            sub: 'x86_64 · Intel Macs · bundled native Xray-core',
+            match: /rentgen-macos-.*-x86_64\.zip$/i,
+            fallbackName: `rentgen-macos-${tag}-x86_64.zip`,
           },
         ],
-        note: 'Ad-hoc signed universal .app bundle. On first launch, clear quarantine if prompted:',
+        note: 'Ad-hoc signed .app bundles. On first launch, clear quarantine if prompted:',
         cmd: 'xattr -dr com.apple.quarantine /Applications/rentgen.app',
       },
       linux: {

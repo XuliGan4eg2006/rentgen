@@ -1,9 +1,10 @@
-# Builds the macOS app on release tags (via release.yml) or by hand from the Actions tab.
+# Builds macOS Apple Silicon (arm64) and Intel (x86_64) apps on release tags
+# (via release.yml) or by hand from the Actions tab.
 #
-# The result is an ad-hoc signed, universal (Apple Silicon + Intel) rentgen.app,
-# zipped and attached to the run as the "rentgen-macos-<ref>" artifact. It is
-# not signed with an Apple certificate: macOS asks before opening it the first
-# time.
+# Each output is an ad-hoc signed, single-architecture rentgen.app bundling the
+# matching pinned Xray-core binary, zipped and attached as:
+#   - rentgen-macos-<ref>-arm64.zip  (Apple Silicon)
+#   - rentgen-macos-<ref>-x86_64.zip (Intel)
 name: macOS
 
 on:
@@ -53,33 +54,102 @@ jobs:
       - name: Test
         run: flutter test
 
-      - name: Build
+      - name: Build universal macOS bundle
         run: flutter build macos --release
 
-      - name: Bundle pinned Xray-core (universal arm64 + x86_64)
+      - name: Split into Apple Silicon (arm64) and Intel (x86_64) bundles
         run: |
           set -euo pipefail
-          CORE_OUT="build/macos/Build/Products/Release/rentgen.app/Contents/Resources/xray-core"
-          python3 tool/prepare_desktop_core.py \
-            --platform macos \
-            --arch universal \
-            --out "$CORE_OUT"
-          file "$CORE_OUT/xray"
-          "$CORE_OUT/xray" version
-          codesign --force --deep --sign - build/macos/Build/Products/Release/rentgen.app
-
-      - name: Package
-        # The app goes in a zip of its own, so the bundle and its permissions
-        # survive the download (artifact uploads do not keep either).
-        run: |
+          SRC_APP="build/macos/Build/Products/Release/rentgen.app"
           ref="${GITHUB_REF_NAME//\//-}"
-          ditto -c -k --sequesterRsrc --keepParent \
-            build/macos/Build/Products/Release/rentgen.app \
-            "rentgen-macos-${ref}.zip"
+          echo "Source Mach-O archs: $(lipo -archs "$SRC_APP/Contents/MacOS/rentgen")"
+
+          mkdir -p dist-macos geo-cache
+
+          for ARCH in arm64 x86_64; do
+            STAGE="dist-${ARCH}"
+            APP="${STAGE}/rentgen.app"
+            rm -rf "$STAGE"
+            mkdir -p "$STAGE"
+            ditto "$SRC_APP" "$APP"
+
+            # Thin every universal Mach-O binary inside the .app bundle in place
+            # (skipping symlinks so .framework Versions/Current links stay intact).
+            python3 - "$APP" "$ARCH" <<'PY'
+          import os, shutil, subprocess, sys
+          from pathlib import Path
+
+          app_root = Path(sys.argv[1])
+          target = sys.argv[2]
+          thinned = 0
+          for root, _, files in os.walk(app_root):
+              for name in files:
+                  p = Path(root) / name
+                  if p.is_symlink() or not p.is_file():
+                      continue
+                  res = subprocess.run(
+                      ["lipo", "-archs", str(p)],
+                      capture_output=True,
+                      text=True,
+                  )
+                  if res.returncode != 0:
+                      continue
+                  archs = res.stdout.strip().split()
+                  if len(archs) > 1 and target in archs:
+                      tmp = p.with_name(p.name + ".thin")
+                      subprocess.run(
+                          ["lipo", str(p), "-thin", target, "-output", str(tmp)],
+                          check=True,
+                      )
+                      shutil.copymode(p, tmp)
+                      os.replace(tmp, p)
+                      thinned += 1
+          print(f"[{target}] thinned {thinned} Mach-O binaries")
+          PY
+
+            CORE_OUT="${APP}/Contents/Resources/xray-core"
+            mkdir -p "$CORE_OUT"
+            # Reuse geo assets downloaded on the first pass.
+            for dat in geoip.dat geosite.dat; do
+              if [ -f "geo-cache/${dat}" ]; then
+                cp "geo-cache/${dat}" "${CORE_OUT}/${dat}"
+              fi
+            done
+
+            python3 tool/prepare_desktop_core.py \
+              --platform macos \
+              --arch "$ARCH" \
+              --out "$CORE_OUT"
+
+            for dat in geoip.dat geosite.dat; do
+              if [ ! -f "geo-cache/${dat}" ] && [ -f "${CORE_OUT}/${dat}" ]; then
+                cp "${CORE_OUT}/${dat}" "geo-cache/${dat}"
+              fi
+            done
+
+            # Verify both app executable and bundled xray match target arch only.
+            APP_ARCHS="$(lipo -archs "${APP}/Contents/MacOS/rentgen")"
+            XRAY_ARCHS="$(lipo -archs "${CORE_OUT}/xray")"
+            echo "[${ARCH}] rentgen archs: ${APP_ARCHS} | xray archs: ${XRAY_ARCHS}"
+            test "$APP_ARCHS" = "$ARCH"
+            test "$XRAY_ARCHS" = "$ARCH"
+            if [ "$ARCH" = "$(uname -m)" ]; then
+              "${CORE_OUT}/xray" version
+            fi
+
+            codesign --force --deep --sign - "$APP"
+            codesign --verify --deep --strict "$APP"
+
+            ditto -c -k --sequesterRsrc --keepParent \
+              "$APP" \
+              "dist-macos/rentgen-macos-${ref}-${ARCH}.zip"
+          done
+
+          ls -lh dist-macos/
 
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
           name: rentgen-macos-${{ github.ref_name }}
-          path: rentgen-macos-*.zip
+          path: dist-macos/rentgen-macos-*.zip
           if-no-files-found: error
