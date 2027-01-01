@@ -510,9 +510,11 @@ void main() {
         final probed = <String>[];
         final activated = <String>[];
         final logs = <String>[];
+        var now = DateTime(2027, 1, 1);
 
         final wd = ConnectionWatchdog(
           settings: settings,
+          clock: () => now = now.add(const Duration(milliseconds: 1)),
           isConnected: () => true,
           currentServer: () => list.firstWhere((s) => s.id == activeId),
           servers: () => list,

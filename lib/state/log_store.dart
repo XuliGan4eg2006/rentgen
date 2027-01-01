@@ -31,7 +31,7 @@ class LogStore extends ChangeNotifier {
   int warnings = 0;
   int errors = 0;
 
-  IOSink? _sink;
+  RandomAccessFile? _file;
   String? _filePath;
 
   /// Directory holding the log file (null on platforms without one).
@@ -83,7 +83,7 @@ class LogStore extends ChangeNotifier {
       if (!file.existsSync()) file.createSync();
       _filePath = file.path;
       _writtenBytes = file.lengthSync();
-      _sink = file.openWrite(mode: FileMode.append);
+      _file = file.openSync(mode: FileMode.append);
     } catch (_) {
       _filePath = null;
     }
@@ -104,17 +104,18 @@ class LogStore extends ChangeNotifier {
   void _rotateIfNeeded() {
     final p = _filePath;
     if (p == null || _writtenBytes < maxFileBytes) return;
-    final oldSink = _sink;
-    _sink = null;
-    unawaited(oldSink?.close());
+    try {
+      _file?.closeSync();
+    } catch (_) {}
+    _file = null;
     try {
       final file = File(p);
       _rotateSync(file);
       if (!file.existsSync()) file.createSync();
       _writtenBytes = 0;
-      _sink = file.openWrite(mode: FileMode.append);
+      _file = file.openSync(mode: FileMode.append);
     } catch (_) {
-      _sink = null;
+      _file = null;
     }
   }
 
@@ -127,9 +128,11 @@ class LogStore extends ChangeNotifier {
     totalLines++;
     if (e.level == LogLevel.warning) warnings++;
     if (e.level == LogLevel.error) errors++;
-    final line = e.toString();
-    _sink?.writeln(line);
-    _writtenBytes += line.length + 1;
+    final line = '$e\n';
+    try {
+      _file?.writeStringSync(line);
+    } catch (_) {}
+    _writtenBytes += line.length;
     if (_writtenBytes >= maxFileBytes) _rotateIfNeeded();
     // Coalesce bursts of lines into a single rebuild.
     if (!_scheduled && !_disposed) {
@@ -169,7 +172,10 @@ class LogStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _sink?.close();
+    try {
+      _file?.closeSync();
+    } catch (_) {}
+    _file = null;
     super.dispose();
   }
 }
