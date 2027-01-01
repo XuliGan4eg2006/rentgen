@@ -183,6 +183,9 @@ class AppController extends ChangeNotifier {
         supportsDynamicColor = AppColors.hasDynamicPalette;
       }
     } else {
+      if (installer != null && await installer!.seedFromBundle()) {
+        logs.log(LogLevel.info, 'core', 'prepared bundled Xray-core');
+      }
       coreVersion = await installer?.installedVersion();
     }
     notifyListeners();
@@ -500,6 +503,9 @@ class AppController extends ChangeNotifier {
           !kIsWeb &&
           Platform.isLinux) {
         if (installer != null && !installer!.isInstalled) {
+          await installer!.seedFromBundle();
+        }
+        if (installer != null && !installer!.isInstalled) {
           logs.log(LogLevel.info, 'core', 'Xray-core not found, downloading…');
           await installCore();
           if (!installer!.isInstalled) {
@@ -540,6 +546,9 @@ class AppController extends ChangeNotifier {
         }
         unawaited(session.exitCode.then((_) => _onTunExit(session)));
       } else {
+        if (installer != null && !installer!.isInstalled) {
+          await installer!.seedFromBundle();
+        }
         if (installer != null && !installer!.isInstalled) {
           logs.log(LogLevel.info, 'core', 'Xray-core not found, downloading…');
           await installCore();

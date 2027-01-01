@@ -26,6 +26,60 @@ class CoreInstaller {
   bool get hasGeoip => File(paths.geoip).existsSync();
   bool get hasGeosite => File(paths.geosite).existsSync();
 
+  /// Copies the pinned `xray` binary and geo assets shipped inside the desktop
+  /// app bundle into [AppPaths.coreDir] on first launch or after an app upgrade.
+  /// Returns true when the binary or geo assets were seeded/updated.
+  Future<bool> seedFromBundle() async {
+    final bundleDir = paths.bundledCoreDir;
+    if (bundleDir == null || !bundleDir.existsSync()) return false;
+
+    final binName = Platform.isWindows ? 'xray.exe' : 'xray';
+    final bundledBin = File('${bundleDir.path}/$binName');
+    if (!bundledBin.existsSync()) return false;
+
+    final versionFile = File('${bundleDir.path}/VERSION');
+    final bundledVersion = versionFile.existsSync()
+        ? versionFile.readAsStringSync().trim()
+        : '${bundledBin.lengthSync()}';
+    final stampFile = File(paths.bundledStampFile);
+    final currentStamp =
+        stampFile.existsSync() ? stampFile.readAsStringSync().trim() : '';
+
+    final needsBin = !isInstalled ||
+        (bundledVersion.isNotEmpty && currentStamp != bundledVersion);
+    var seeded = false;
+
+    await paths.coreDir.create(recursive: true);
+
+    if (needsBin) {
+      final tmp = File('${paths.xrayBinary}.tmp');
+      await bundledBin.copy(tmp.path);
+      await tmp.rename(paths.xrayBinary);
+      if (!Platform.isWindows) {
+        await Process.run('chmod', ['755', paths.xrayBinary]);
+      }
+      seeded = true;
+    }
+
+    for (final name in ['geoip.dat', 'geosite.dat']) {
+      final src = File('${bundleDir.path}/$name');
+      final dst = File('${paths.coreDir.path}/$name');
+      if (!src.existsSync()) continue;
+      if (!dst.existsSync() ||
+          (bundledVersion.isNotEmpty && currentStamp != bundledVersion)) {
+        final tmp = File('${dst.path}.tmp');
+        await src.copy(tmp.path);
+        await tmp.rename(dst.path);
+        seeded = true;
+      }
+    }
+
+    if (bundledVersion.isNotEmpty && currentStamp != bundledVersion) {
+      await stampFile.writeAsString('$bundledVersion\n');
+    }
+    return seeded;
+  }
+
   DateTime? get geoUpdatedAt {
     final f = File(paths.geosite);
     return f.existsSync() ? f.lastModifiedSync() : null;

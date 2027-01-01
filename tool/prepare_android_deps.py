@@ -16,8 +16,9 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-LIBXRAY_VERSION = "26.12.31"
-XRAY_CORE_VERSION = "26.12.31"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+XRAY_CORE_VERSION = (REPO_ROOT / "XRAY_VERSION").read_text(encoding="utf-8").strip().lstrip("v")
+LIBXRAY_VERSION = XRAY_CORE_VERSION
 
 LIBXRAY_URL = (
     f"https://github.com/XTLS/libXray/releases/download/"

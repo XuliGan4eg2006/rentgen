@@ -31,6 +31,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: third_party/Xray-core/go.mod
+          cache-dependency-path: third_party/Xray-core/go.sum
 
       - uses: subosito/flutter-action@v2
         with:
@@ -49,6 +56,18 @@ jobs:
 
       - name: Build
         run: flutter build macos --release
+
+      - name: Bundle pinned Xray-core (universal arm64 + x86_64)
+        run: |
+          set -euo pipefail
+          CORE_OUT="build/macos/Build/Products/Release/rentgen.app/Contents/Resources/xray-core"
+          python3 tool/prepare_desktop_core.py \
+            --platform macos \
+            --arch universal \
+            --out "$CORE_OUT"
+          file "$CORE_OUT/xray"
+          "$CORE_OUT/xray" version
+          codesign --force --deep --sign - build/macos/Build/Products/Release/rentgen.app
 
       - name: Package
         # The app goes in a zip of its own, so the bundle and its permissions

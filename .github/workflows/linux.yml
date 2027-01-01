@@ -30,6 +30,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: third_party/Xray-core/go.mod
+          cache-dependency-path: third_party/Xray-core/go.sum
 
       - name: Install Linux build dependencies
         run: |
@@ -78,6 +85,13 @@ jobs:
           cp -a "build/linux/${FLUTTER_ARCH}/release/bundle" build/linux-bundle
           chmod +x build/linux-bundle/rentgen
 
+          # Build pinned Xray-core from submodule + fetch matching geo assets
+          python3 tool/prepare_desktop_core.py \
+            --platform linux \
+            --arch "${NFPM_ARCH}" \
+            --out build/linux-bundle/data/xray-core
+          build/linux-bundle/data/xray-core/xray version
+
           # Debian / Ubuntu / Mint / Pop!_OS
           /tmp/nfpm package -f linux/packaging/nfpm.yaml -p deb \
             -t "dist-linux/rentgen-${ref}-linux-amd64.deb"
@@ -90,10 +104,10 @@ jobs:
           /tmp/nfpm package -f linux/packaging/nfpm.yaml -p archlinux \
             -t "dist-linux/rentgen-${ref}-linux-x86_64.pkg.tar.zst"
 
-          # Portable tarball for any Linux distro
+          # Portable tarball for any Linux distro (includes bundled Xray-core)
           rm -rf build/tar-stage
           mkdir -p build/tar-stage/rentgen
-          cp -a "build/linux/${FLUTTER_ARCH}/release/bundle/." build/tar-stage/rentgen/
+          cp -a build/linux-bundle/. build/tar-stage/rentgen/
           cp linux/packaging/dev.rentgen.rentgen.desktop build/tar-stage/rentgen/
           cp linux/packaging/icons/rentgen-256.png build/tar-stage/rentgen/dev.rentgen.rentgen.png
           tar -czf "dist-linux/rentgen-${ref}-linux-x86_64.tar.gz" -C build/tar-stage rentgen
@@ -107,6 +121,10 @@ jobs:
           dpkg-deb --info "$deb"
           sudo apt-get install -y "./$deb"
           test -x /usr/bin/rentgen
+          test -x /opt/rentgen/data/xray-core/xray
+          /opt/rentgen/data/xray-core/xray version
+          test -f /opt/rentgen/data/xray-core/geoip.dat
+          test -f /opt/rentgen/data/xray-core/geosite.dat
           test -f /usr/share/applications/dev.rentgen.rentgen.desktop
           test -f /usr/share/icons/hicolor/256x256/apps/dev.rentgen.rentgen.png
           echo "=== ldd check ==="
