@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rentgen/core/android_core.dart';
 import 'package:rentgen/core/paths.dart';
+import 'package:rentgen/core/watchdog.dart';
 import 'package:rentgen/models/log_entry.dart';
 import 'package:rentgen/models/server.dart';
 import 'package:rentgen/state/app_controller.dart';
@@ -543,6 +545,125 @@ void main() {
       expect(app.settings.splitTunnelMode, SplitTunnelMode.all);
       expect(app.settings.splitTunnelApps, isEmpty);
     });
+  });
+
+  test('AppController watchdog probes candidates via Android pingBatch and settles on first working server', () async {
+    const channel = MethodChannel('rentgen/android_vpn');
+    final startedServers = <String>[];
+    var activeServer = '';
+
+    // Minimal local SOCKS5 server that succeeds only when activeServer == 'work-1'.
+    final socksServer = await ServerSocket.bind('127.0.0.1', 0);
+    addTearDown(socksServer.close);
+    socksServer.listen((socket) async {
+      final input = StreamIterator(socket.expand((b) => b));
+      Future<List<int>> read(int n) async {
+        final out = <int>[];
+        for (var i = 0; i < n; i++) {
+          if (!await input.moveNext()) throw StateError('closed');
+          out.add(input.current);
+        }
+        return out;
+      }
+
+      try {
+        if (activeServer != 'work-1') {
+          socket.destroy();
+          return;
+        }
+        await read(3);
+        socket.add([5, 0]);
+        await socket.flush();
+        final connect = await read(5);
+        await read(connect[4] + 2);
+        socket.add([5, 0, 0, 1, 127, 0, 0, 1, 0, 80]);
+        await socket.flush();
+        var req = '';
+        while (!req.endsWith('\r\n\r\n')) {
+          req += String.fromCharCode((await read(1)).single);
+        }
+        socket.add('HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n'.codeUnits);
+        await socket.flush();
+      } catch (_) {
+      } finally {
+        socket.destroy();
+        await input.cancel();
+      }
+    });
+
+    var vpnRunning = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          switch (call.method) {
+            case 'start':
+              vpnRunning = true;
+              activeServer = (call.arguments as Map)['serverName'] as String;
+              startedServers.add(activeServer);
+              return null;
+            case 'stop':
+              vpnRunning = false;
+              return null;
+            case 'status':
+              return {'running': vpnRunning, 'starting': false};
+            case 'logs':
+              return '';
+            case 'pingBatch':
+              return jsonEncode({
+                'success': true,
+                'data': {
+                  'results': [
+                    {'success': true, 'delay': 35, 'error': ''},
+                  ],
+                },
+              });
+            default:
+              return null;
+          }
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+
+    SharedPreferences.setMockInitialValues({});
+    final app = AppController(
+      core: AndroidXrayCore(channel: channel),
+      settings: SettingsStore(),
+      logs: LogStore(persist: false),
+      enableSystemIntegration: false,
+    );
+    addTearDown(app.dispose);
+    await app.init();
+    app.settings.update((s) {
+      s.socksPort = socksServer.port;
+      s.watchdogEnabled = true;
+      s.watchdogFailures = 1;
+      s.watchdogCheckInternet = false;
+      s.watchdogHotSwap = false;
+      s.watchdogTimeoutSeconds = 1;
+      s.watchdogProxyUrl = 'http://127.0.0.1:${socksServer.port}/204';
+    });
+    app.importText(
+      'vless://00000000-0000-4000-8000-000000000001@127.0.0.1:443#dead-1\n'
+      'vless://00000000-0000-4000-8000-000000000002@127.0.0.1:443#work-1\n'
+      'vless://00000000-0000-4000-8000-000000000003@127.0.0.1:443#work-2',
+    );
+    await app.connect();
+    expect(activeServer, 'dead-1');
+
+    // Run watchdog cycle: dead-1 fails -> probes via Android pingBatch -> switches to work-1 and settles!
+    await app.watchdog.runCycle();
+    expect(activeServer, 'work-1');
+    expect(app.watchdog.snapshot.switches, 1);
+    expect(app.watchdog.snapshot.state, WatchdogState.ok);
+
+    // Subsequent cycles stay on work-1 with no extra switches.
+    for (var i = 0; i < 3; i++) {
+      await app.watchdog.runCycle();
+    }
+    expect(activeServer, 'work-1');
+    expect(startedServers, ['dead-1', 'work-1']);
+    expect(app.watchdog.snapshot.switches, 1);
   });
 
   group('IosXrayCore', () {

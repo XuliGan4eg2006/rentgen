@@ -209,6 +209,9 @@ class ConnectionWatchdog extends ChangeNotifier {
     this.isCoreProbing,
     this.settleDuration = const Duration(seconds: 6),
     this.settlePollInterval = const Duration(milliseconds: 500),
+    this.maxActivationAttempts = 3,
+    this.maxSwitchesPerWindow = 4,
+    this.flapWindow = const Duration(minutes: 5),
   }) : _checkProxyOverride = checkProxy,
        _checkInternetOverride = checkInternet,
        _probeCandidateOverride = probeCandidate,
@@ -233,6 +236,15 @@ class ConnectionWatchdog extends ChangeNotifier {
   final DateTime Function() _now;
   final Duration settleDuration;
   final Duration settlePollInterval;
+
+  /// Caps consecutive failed live `activateServer` attempts inside one switch
+  /// pass so a systemic probe failure never thrashes through dozens of configs.
+  final int maxActivationAttempts;
+
+  /// Anti-flap circuit-breaker: after this many switches inside [flapWindow],
+  /// auto-switching pauses until the window clears or the user intervenes.
+  final int maxSwitchesPerWindow;
+  final Duration flapWindow;
 
   WatchdogSnapshot _snapshot = const WatchdogSnapshot();
   WatchdogSnapshot get snapshot => _snapshot;
@@ -262,6 +274,7 @@ class ConnectionWatchdog extends ChangeNotifier {
 
   final _good = <String, DateTime>{};
   final _bad = <String, DateTime>{};
+  final _recentSwitches = <DateTime>[];
 
   void _emit(WatchdogSnapshot next) {
     _snapshot = next;
@@ -353,6 +366,7 @@ class ConnectionWatchdog extends ChangeNotifier {
     if (_stopped) return;
     _generation++;
     _scanGeneration++;
+    _recentSwitches.clear();
     final tester = _probeTester;
     _probeTester = null;
     if (tester != null) unawaited(tester.close());
@@ -723,6 +737,24 @@ class ConnectionWatchdog extends ChangeNotifier {
       }
     }
 
+    final now = _now();
+    _recentSwitches.removeWhere((t) => now.difference(t) >= flapWindow);
+    if (maxSwitchesPerWindow > 0 &&
+        _recentSwitches.length >= maxSwitchesPerWindow) {
+      _emit(
+        _snapshot.copyWith(
+          state: WatchdogState.down,
+          message:
+              'Switched ${_recentSwitches.length} times recently — pausing auto-switch',
+        ),
+      );
+      onLog(
+        LogLevel.warning,
+        'anti-flap guard: ${_recentSwitches.length} switches in ${flapWindow.inMinutes}m — holding current config',
+      );
+      return;
+    }
+
     await _switch(gen);
   }
 
@@ -850,9 +882,18 @@ class ConnectionWatchdog extends ChangeNotifier {
     );
 
     var switched = false;
+    var failedActivations = 0;
     try {
       for (final candidate in list) {
         if (_aborted(gen)) return;
+        if (maxActivationAttempts > 0 &&
+            failedActivations >= maxActivationAttempts) {
+          onLog(
+            LogLevel.warning,
+            'stopping switch pass after $failedActivations failed live activations',
+          );
+          break;
+        }
         // Verified by a recent pre-check: no need to probe it again, the
         // tunnel itself is checked once it is up.
         final verified = _isHot(candidate.id) ? _verified[candidate.id] : null;
@@ -885,13 +926,15 @@ class ConnectionWatchdog extends ChangeNotifier {
         }
         if (await _activate(candidate, gen)) {
           switched = true;
-          _good[candidate.id] = _now();
+          final now = _now();
+          _good[candidate.id] = now;
           _bad.remove(candidate.id);
+          _recentSwitches.add(now);
           _emit(
             _snapshot.copyWith(
               state: WatchdogState.ok,
               failures: 0,
-              lastSwitch: _now(),
+              lastSwitch: now,
               switches: _snapshot.switches + 1,
               ready: _hotCount(),
               message: 'Switched to ${candidate.shortName}',
@@ -901,6 +944,7 @@ class ConnectionWatchdog extends ChangeNotifier {
           return;
         }
         if (_aborted(gen)) return;
+        failedActivations++;
         _bad[candidate.id] = _now();
         _good.remove(candidate.id);
         _verified.remove(candidate.id);
@@ -922,6 +966,7 @@ class ConnectionWatchdog extends ChangeNotifier {
         _snapshot.copyWith(
           state: WatchdogState.exhausted,
           failures: 0,
+          lastSwitch: _now(),
           message: 'No other server answered',
         ),
       );
@@ -934,9 +979,11 @@ class ConnectionWatchdog extends ChangeNotifier {
     if (!started || _aborted(gen)) return false;
 
     final watch = Stopwatch()..start();
+    var probeAttempts = 0;
     while (true) {
       if (_aborted(gen)) return false;
       if (isConnected()) {
+        probeAttempts++;
         final result = await checkProxy();
         if (_aborted(gen)) return false;
         if (result.ok) {
@@ -950,7 +997,11 @@ class ConnectionWatchdog extends ChangeNotifier {
           return true;
         }
       }
-      if (watch.elapsed >= settleDuration) break;
+      final probing = isCoreProbing?.call() ?? false;
+      final limit = probing ? settleDuration * 2 : settleDuration;
+      if (watch.elapsed >= limit && (probeAttempts >= 2 || !isConnected())) {
+        break;
+      }
       await Future<void>.delayed(settlePollInterval);
     }
 

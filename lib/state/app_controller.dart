@@ -75,6 +75,20 @@ class AppController extends ChangeNotifier {
       currentServer: () => selected,
       servers: () => _servers,
       activateServer: _activateServerForWatchdog,
+      probeCandidate: _core is AndroidXrayCore
+          ? (server, timeout, url) async {
+              final results = await (_core).pingBatch(
+                [server],
+                url: url,
+                timeoutSeconds: timeout.inSeconds.clamp(1, 60),
+              );
+              final res = results.isNotEmpty ? results.first : null;
+              if (res == null || !res.ok || res.delayMs == null) {
+                throw StateError(res?.error.isNotEmpty == true ? res!.error : 'probe failed');
+              }
+              return res.delayMs!;
+            }
+          : null,
       isCoreProbing: () => _coreActivity.probeState == CoreProbeState.probing,
       onLog: (level, message) => this.logs.log(level, 'watchdog', message),
       onNotify: _say,

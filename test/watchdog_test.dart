@@ -291,13 +291,273 @@ void main() {
     expect(wd.snapshot.message, contains('cooldown'));
     expect(activeId, 'working');
 
-    // Advance past cooldown -> switches to slow-untried (untried beats previously bad!).
+      // Advance past cooldown -> switches to slow-untried (untried beats previously bad!).
     probed.clear();
     now = now.add(const Duration(seconds: 35));
     await wd.runCycle();
     expect(probed.first, 'slow-untried');
     expect(activeId, 'slow-untried');
     expect(wd.snapshot.switches, 2);
+  });
+
+  group('anti-thrashing / non-stop switch loop protection', () {
+    test(
+      'caps live activations per switch pass and enforces cooldown after exhaustion',
+      () async {
+        var now = DateTime(2027, 1, 1, 12, 0, 0);
+        final settings = SettingsStore()
+          ..watchdogEnabled = true
+          ..watchdogFailures = 1
+          ..watchdogCooldownSeconds = 60
+          ..watchdogCandidates = 0 // 0 = all servers in subscription
+          ..watchdogHotSwap = true;
+        final list = [
+          _server('orig'),
+          for (var i = 1; i <= 10; i++) _server('s$i', ms: 20 + i),
+        ];
+        var activeId = 'orig';
+        final activated = <String>[];
+
+        final wd = ConnectionWatchdog(
+          settings: settings,
+          clock: () => now,
+          isConnected: () => true,
+          currentServer: () => list.firstWhere((s) => s.id == activeId),
+          servers: () => list,
+          activateServer: (id) async {
+            activated.add(id);
+            activeId = id;
+            return true;
+          },
+          onLog: (_, _) {},
+          // All 10 candidates pass pre-check, but live tunnel probe fails
+          // (e.g. probe URL blocked or local routing issue).
+          checkProxy: () async => const WatchdogProbeResult.fail('timed out'),
+          checkInternet: () async => const WatchdogProbeResult.ok(10),
+          probeCandidate: (s, _, _) async => s.pingMs ?? 30,
+          settleDuration: const Duration(milliseconds: 15),
+          settlePollInterval: const Duration(milliseconds: 5),
+        );
+        addTearDown(wd.dispose);
+
+        await wd.runScan();
+        expect(wd.snapshot.ready, 10);
+
+        // Single failing cycle must NOT cycle through all 10 verified configs:
+        // stops after maxActivationAttempts (3) + restores orig.
+        await wd.runCycle();
+        expect(wd.snapshot.state, WatchdogState.exhausted);
+        expect(activeId, 'orig');
+        expect(activated, ['s1', 's2', 's3', 'orig']);
+
+        // Next failing cycle within cooldown (20s < 60s) must NOT restart the storm.
+        activated.clear();
+        now = now.add(const Duration(seconds: 20));
+        await wd.runCycle();
+        expect(wd.snapshot.state, WatchdogState.down);
+        expect(wd.snapshot.message, contains('cooldown'));
+        expect(activated, isEmpty);
+      },
+    );
+
+    test(
+      'does not abandon a working config whose first post-switch probe is slow or while balancer is probing',
+      () async {
+        final settings = SettingsStore()
+          ..watchdogEnabled = true
+          ..watchdogFailures = 1
+          ..watchdogHotSwap = false;
+        final list = [
+          _server('dead', ms: 10),
+          _server('working-1', ms: 30),
+          _server('working-2', ms: 40),
+        ];
+        var activeId = 'dead';
+        final activated = <String>[];
+        var checksOnWorking1 = 0;
+        var coreProbing = false;
+
+        final wd = ConnectionWatchdog(
+          settings: settings,
+          isConnected: () => true,
+          currentServer: () => list.firstWhere((s) => s.id == activeId),
+          servers: () => list,
+          activateServer: (id) async {
+            activated.add(id);
+            activeId = id;
+            if (id == 'working-1') coreProbing = true;
+            return true;
+          },
+          isCoreProbing: () => coreProbing,
+          onLog: (_, _) {},
+          checkProxy: () async {
+            if (activeId == 'working-1') {
+              checksOnWorking1++;
+              if (checksOnWorking1 == 1) {
+                // First post-switch probe exceeds settleDuration while the
+                // newly started balancer/core is warming up.
+                await Future<void>.delayed(const Duration(milliseconds: 35));
+                coreProbing = false;
+                return const WatchdogProbeResult.fail('warming up');
+              }
+              return const WatchdogProbeResult.ok(28);
+            }
+            return const WatchdogProbeResult.fail('dead');
+          },
+          checkInternet: () async => const WatchdogProbeResult.ok(12),
+          probeCandidate: (s, _, _) async => s.pingMs ?? 50,
+          settleDuration: const Duration(milliseconds: 25),
+          settlePollInterval: const Duration(milliseconds: 5),
+        );
+        addTearDown(wd.dispose);
+
+        await wd.runCycle();
+        // Must give working-1 its second probe and stay on it — never jumping to working-2.
+        expect(activated, ['working-1']);
+        expect(activeId, 'working-1');
+        expect(wd.snapshot.state, WatchdogState.ok);
+        expect(wd.snapshot.switches, 1);
+      },
+    );
+
+    test(
+      'anti-flap guard halts non-stop switching between working configs even with zero cooldown',
+      () async {
+        var now = DateTime(2027, 1, 1, 12, 0, 0);
+        final settings = SettingsStore()
+          ..watchdogEnabled = true
+          ..watchdogFailures = 1
+          ..watchdogCooldownSeconds = 0
+          ..watchdogHotSwap = false;
+        final list = [for (var i = 0; i < 6; i++) _server('s$i', ms: 20 + i)];
+        var activeId = 's0';
+        var settleOk = false;
+        final activated = <String>[];
+
+        final wd = ConnectionWatchdog(
+          settings: settings,
+          clock: () => now,
+          isConnected: () => true,
+          currentServer: () => list.firstWhere((s) => s.id == activeId),
+          servers: () => list,
+          activateServer: (id) async {
+            activated.add(id);
+            activeId = id;
+            settleOk = true; // each switched config settles ok once...
+            return true;
+          },
+          onLog: (_, _) {},
+          checkProxy: () async {
+            if (settleOk) {
+              settleOk = false;
+              return const WatchdogProbeResult.ok(25);
+            }
+            // ...then fails on the next health cycle (flapping!).
+            return const WatchdogProbeResult.fail('flapping');
+          },
+          checkInternet: () async => const WatchdogProbeResult.ok(10),
+          probeCandidate: (s, _, _) async => s.pingMs ?? 30,
+          settleDuration: const Duration(milliseconds: 20),
+          settlePollInterval: const Duration(milliseconds: 5),
+        );
+        addTearDown(wd.dispose);
+
+        // Run 10 consecutive failing cycles spaced 15s apart (within 5m window).
+        for (var i = 0; i < 10; i++) {
+          now = now.add(const Duration(seconds: 15));
+          await wd.runCycle();
+        }
+
+        // Circuit breaker stops switching after maxSwitchesPerWindow (4).
+        expect(wd.snapshot.switches, 4);
+        expect(activated.length, 4);
+        expect(wd.snapshot.state, WatchdogState.down);
+        expect(wd.snapshot.message, contains('pausing auto-switch'));
+
+        // Once the flap window clears (5 minutes later), switching resumes.
+        now = now.add(const Duration(minutes: 6));
+        await wd.runCycle();
+        expect(wd.snapshot.switches, 5);
+        expect(wd.snapshot.state, WatchdogState.ok);
+
+        // User manual intervention (kicked) also resets the flap counter.
+        wd.kicked(delay: const Duration(hours: 1));
+        for (var i = 0; i < 4; i++) {
+          now = now.add(const Duration(seconds: 10));
+          await wd.runCycle();
+        }
+        expect(wd.snapshot.switches, 9);
+      },
+    );
+
+    test(
+      'AppController settles on first working config after dead server failover with zero extra switches',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final settings = SettingsStore()
+          ..watchdogEnabled = true
+          ..watchdogFailures = 1
+          ..watchdogCooldownSeconds = 0
+          ..watchdogHotSwap = true;
+        final app = AppController(
+          core: FakeCore(),
+          settings: settings,
+          logs: LogStore(persist: false),
+          enableSystemIntegration: false,
+        );
+        addTearDown(app.dispose);
+        await app.init();
+        app.importText(
+          'vless://00000000-0000-4000-8000-000000000001@127.0.0.1:443#dead-node\n'
+          'vless://00000000-0000-4000-8000-000000000002@127.0.0.1:443#work-1\n'
+          'vless://00000000-0000-4000-8000-000000000003@127.0.0.1:443#work-2\n'
+          'vless://00000000-0000-4000-8000-000000000004@127.0.0.1:443#work-3',
+        );
+        await app.connect();
+        final deadId = app.selected!.id;
+
+        // Wire a deterministic watchdog driving AppController's real failover callback.
+        final wd = ConnectionWatchdog(
+          settings: settings,
+          isConnected: () => app.isConnected,
+          currentServer: () => app.selected,
+          servers: () => app.servers,
+          activateServer: (id) async {
+            await app.selectServer(id);
+            return app.isConnected;
+          },
+          onLog: (_, _) {},
+          checkProxy: () async => app.selected?.id == deadId
+              ? const WatchdogProbeResult.fail('dead')
+              : const WatchdogProbeResult.ok(32),
+          checkInternet: () async => const WatchdogProbeResult.ok(11),
+          probeCandidate: (s, _, _) async => s.id == deadId
+              ? throw const SocketException('dead')
+              : 30,
+          settleDuration: const Duration(milliseconds: 25),
+          settlePollInterval: const Duration(milliseconds: 5),
+        );
+        addTearDown(wd.dispose);
+
+        await wd.runScan();
+        await wd.runCycle();
+
+        // Switched once away from dead-node onto a working server.
+        expect(app.isConnected, isTrue);
+        expect(app.selected!.id, isNot(deadId));
+        final chosenId = app.selected!.id;
+        expect(wd.snapshot.switches, 1);
+        expect(wd.snapshot.state, WatchdogState.ok);
+
+        // Subsequent health cycles stay rock-solid on chosenId with zero extra switches.
+        for (var i = 0; i < 5; i++) {
+          await wd.runCycle();
+        }
+        expect(app.selected!.id, chosenId);
+        expect(wd.snapshot.switches, 1);
+        expect(wd.snapshot.state, WatchdogState.ok);
+      },
+    );
   });
 
   test(

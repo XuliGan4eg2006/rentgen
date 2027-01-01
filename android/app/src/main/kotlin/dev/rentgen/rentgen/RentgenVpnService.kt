@@ -17,6 +17,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Foreground Android [VpnService] hosting embedded `libXray` via its native
@@ -30,6 +31,7 @@ class RentgenVpnService : VpnService() {
         const val ACTION_STOP = "dev.rentgen.rentgen.vpn.STOP"
         const val EXTRA_CONFIG = "config"
         const val EXTRA_SERVER_NAME = "serverName"
+        private const val EXTRA_START_SEQ = "startSeq"
 
         private const val CHANNEL_ID = "rentgen_vpn_channel"
         private const val NOTIFICATION_ID = 1001
@@ -37,6 +39,7 @@ class RentgenVpnService : VpnService() {
 
         private val worker = Executors.newSingleThreadExecutor()
         private val logLock = Any()
+        private val startSeq = AtomicLong(0L)
 
         @Volatile
         var isRunning: Boolean = false
@@ -115,6 +118,7 @@ class RentgenVpnService : VpnService() {
         }
 
         fun start(context: Context, configJson: String, serverName: String) {
+            val seq = startSeq.incrementAndGet()
             lastError = null
             isStarting = true
             RentgenWidgetStore.setVpnState(context, "connecting", serverName)
@@ -123,6 +127,7 @@ class RentgenVpnService : VpnService() {
                 action = ACTION_START
                 putExtra(EXTRA_CONFIG, configJson)
                 putExtra(EXTRA_SERVER_NAME, serverName)
+                putExtra(EXTRA_START_SEQ, seq)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -132,8 +137,10 @@ class RentgenVpnService : VpnService() {
         }
 
         fun stop(context: Context) {
+            val stopAtSeq = startSeq.get()
             val intent = Intent(context, RentgenVpnService::class.java).apply {
                 action = ACTION_STOP
+                putExtra(EXTRA_START_SEQ, stopAtSeq)
             }
             context.startService(intent)
         }
@@ -144,14 +151,16 @@ class RentgenVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                worker.execute { stopTunnel() }
+                val stopAtSeq = intent.getLongExtra(EXTRA_START_SEQ, startSeq.get())
+                worker.execute { stopTunnel(stopAtSeq) }
                 return START_NOT_STICKY
             }
             ACTION_START -> {
                 val configJson = intent.getStringExtra(EXTRA_CONFIG) ?: ""
                 val serverName = intent.getStringExtra(EXTRA_SERVER_NAME) ?: "Rentgen"
+                val seq = intent.getLongExtra(EXTRA_START_SEQ, startSeq.get())
                 startForegroundCompat(buildNotification(serverName, connecting = true))
-                worker.execute { startTunnel(configJson, serverName) }
+                worker.execute { startTunnel(configJson, serverName, seq) }
                 return START_STICKY
             }
         }
@@ -159,16 +168,19 @@ class RentgenVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        worker.execute { stopTunnel() }
+        val seq = startSeq.get()
+        worker.execute { stopTunnel(seq) }
         super.onRevoke()
     }
 
     override fun onDestroy() {
-        worker.execute { stopTunnel() }
+        val seq = startSeq.get()
+        worker.execute { stopTunnel(seq) }
         super.onDestroy()
     }
 
-    private fun startTunnel(configJson: String, serverName: String) {
+    private fun startTunnel(configJson: String, serverName: String, seq: Long) {
+        if (startSeq.get() != seq) return
         try {
             if (isRunning) {
                 stopCoreOnly()
@@ -264,9 +276,13 @@ class RentgenVpnService : VpnService() {
         }
     }
 
-    private fun stopTunnel() {
+    private fun stopTunnel(stopAtSeq: Long) {
         stopCoreOnly()
         isRunning = false
+        // If a newer start() was already queued (e.g. server switch), keep
+        // isStarting = true and do not tear down the foreground service so
+        // the queued ACTION_START can proceed without triggering a fake crash.
+        if (startSeq.get() != stopAtSeq) return
         isStarting = false
         RentgenWidgetStore.setVpnState(applicationContext, "disconnected")
         RentgenWidgetUpdater.updateAll(applicationContext)
