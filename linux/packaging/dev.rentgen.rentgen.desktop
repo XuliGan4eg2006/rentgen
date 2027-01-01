@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Rentgen
+GenericName=Xray Proxy Client
+Comment=GUI client for Xray-core with live balancer, observatory, and watchdog monitoring
+Exec=/usr/bin/rentgen %U
+Icon=dev.rentgen.rentgen
+Terminal=false
+Categories=Network;Utility;
+Keywords=vpn;proxy;xray;vless;vmess;trojan;shadowsocks;
+StartupNotify=true
+StartupWMClass=dev.rentgen.rentgen

@@ -80,7 +80,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (m == ConnectionMode.tun) {
       showToast(
         context,
-        'Native TUN uses macOS VPN extension (requires signed build — see docs/native-vpn.md)',
+        !kIsWeb && Platform.isLinux
+            ? 'Linux TUN mode requires elevated CAP_NET_ADMIN; System proxy works without root'
+            : 'Native TUN uses macOS VPN extension (requires signed build — see docs/native-vpn.md)',
       );
     }
   }
@@ -523,7 +525,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onChanged: (v) => s.update((s) => s.dynamicColor = v),
           ),
         ),
-      if (!_isMobile) ...[
+      if (!_isMobile)
         _Row(
           'Launch at login',
           AppSwitch(
@@ -532,6 +534,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onChanged: (v) => s.update((s) => s.launchAtLogin = v),
           ),
         ),
+      if (!kIsWeb && Platform.isMacOS)
         _Row(
           'Show in menu bar',
           description: 'Quick connect from the menu bar',
@@ -541,7 +544,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onChanged: (v) => s.update((s) => s.showInMenuBar = v),
           ),
         ),
-      ],
       _Row(
         'Default server sort',
         description: 'Initial order in Servers and Home picker',

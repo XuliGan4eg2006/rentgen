@@ -45,8 +45,11 @@ class Sidebar extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Native traffic lights sit here.
-          const WindowDragArea(child: SizedBox(height: 52)),
+          // Native traffic lights sit here on macOS.
+          if (WindowChrome.isMacOS)
+            const WindowDragArea(child: SizedBox(height: 52))
+          else
+            const SizedBox(height: 8),
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
             child: Text(

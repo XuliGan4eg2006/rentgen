@@ -496,6 +496,29 @@ class AppController extends ChangeNotifier {
           metricsPort: _metricsPort,
           serverName: server.shortName,
         );
+      } else if (settings.mode == ConnectionMode.tun &&
+          !kIsWeb &&
+          Platform.isLinux) {
+        if (installer != null && !installer!.isInstalled) {
+          logs.log(LogLevel.info, 'core', 'Xray-core not found, downloading…');
+          await installCore();
+          if (!installer!.isInstalled) {
+            throw CoreStartException('Xray-core is not installed');
+          }
+        }
+        final config = buildTunConfig(server, opts);
+        _activeRunConfig = config;
+        logs.log(
+          LogLevel.info,
+          'tun',
+          'starting Linux TUN for ${server.name} (${server.stack})',
+        );
+        await _core.start(
+          config,
+          readyPort: settings.socksPort,
+          metricsPort: _metricsPort,
+          apiPort: _apiPort,
+        );
       } else if (settings.mode == ConnectionMode.tun) {
         final config = buildTunConfig(server, opts);
         _activeRunConfig = config;
@@ -798,10 +821,39 @@ class AppController extends ChangeNotifier {
     settings.logLevel,
   ].join('|');
 
+  void _syncLinuxAutostart(bool enabled) {
+    if (!enableSystemIntegration || kIsWeb || !Platform.isLinux) return;
+    final home = Platform.environment['HOME'];
+    if (home == null || home.isEmpty) return;
+    final configHome =
+        Platform.environment['XDG_CONFIG_HOME'] ?? '$home/.config';
+    final file = File('$configHome/autostart/dev.rentgen.rentgen.desktop');
+    try {
+      if (enabled) {
+        file.parent.createSync(recursive: true);
+        final exe = Platform.resolvedExecutable;
+        file.writeAsStringSync(
+          '[Desktop Entry]\n'
+          'Type=Application\n'
+          'Name=Rentgen\n'
+          'Comment=GUI for Xray-core\n'
+          'Exec=$exe\n'
+          'Icon=dev.rentgen.rentgen\n'
+          'Terminal=false\n'
+          'X-GNOME-Autostart-enabled=true\n',
+        );
+      } else if (file.existsSync()) {
+        file.deleteSync();
+      }
+    } catch (e) {
+      logs.log(LogLevel.warning, 'app', 'could not update Linux autostart: $e');
+    }
+  }
+
   void _onSettingsChanged() {
     if (settings.launchAtLogin != _lastLaunchAtLogin) {
       _lastLaunchAtLogin = settings.launchAtLogin;
-      // Launch-at-login requires a helper; not available yet.
+      _syncLinuxAutostart(settings.launchAtLogin);
     }
     final wasWatchdogEnabled = _lastWatchdogEnabled;
     _lastWatchdogEnabled = settings.watchdogEnabled;
