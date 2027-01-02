@@ -4,25 +4,54 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/latency.dart';
+import '../l10n/app_strings.dart';
 import '../models/log_entry.dart';
 import '../models/server_sort.dart';
 
-enum ConnectionMode {
-  systemProxy('System proxy'),
-  tun('TUN (full VPN)');
+export '../l10n/app_strings.dart' show AppLanguage;
 
-  const ConnectionMode(this.label);
-  final String label;
+enum ConnectionMode {
+  systemProxy,
+  tun;
+
+  String get label => switch (this) {
+    ConnectionMode.systemProxy => tr(
+      'System proxy',
+      ru: 'Системный прокси',
+      zh: '系统代理',
+    ),
+    ConnectionMode.tun => tr('TUN (full VPN)', ru: 'TUN (полный VPN)', zh: 'TUN（全局 VPN）'),
+  };
 }
 
 enum RoutingPreset {
-  bypassLanAndCountry('Bypass LAN & local country'),
-  bypassLan('Bypass LAN'),
-  global('Proxy everything'),
-  rulesOnly('Custom rules only');
+  bypassLanAndCountry,
+  bypassLan,
+  global,
+  rulesOnly;
 
-  const RoutingPreset(this.label);
-  final String label;
+  String get label => switch (this) {
+    RoutingPreset.bypassLanAndCountry => tr(
+      'Bypass LAN & local country',
+      ru: 'Обход LAN и локальной страны',
+      zh: '绕过局域网和本地国家',
+    ),
+    RoutingPreset.bypassLan => tr(
+      'Bypass LAN',
+      ru: 'Обход LAN',
+      zh: '绕过局域网',
+    ),
+    RoutingPreset.global => tr(
+      'Proxy everything',
+      ru: 'Проксировать всё',
+      zh: '全局代理',
+    ),
+    RoutingPreset.rulesOnly => tr(
+      'Custom rules only',
+      ru: 'Только свои правила',
+      zh: '仅自定义规则',
+    ),
+  };
 }
 
 enum DomainStrategy {
@@ -35,42 +64,65 @@ enum DomainStrategy {
 }
 
 enum CoreLogLevel {
-  debug('Debug', LogLevel.debug),
-  info('Info', LogLevel.info),
-  warning('Warning', LogLevel.warning),
-  error('Error', LogLevel.error),
-  none('None', null);
+  debug(LogLevel.debug),
+  info(LogLevel.info),
+  warning(LogLevel.warning),
+  error(LogLevel.error),
+  none(null);
 
-  const CoreLogLevel(this.label, this.level);
-  final String label;
+  const CoreLogLevel(this.level);
   final LogLevel? level;
+
+  String get label => switch (this) {
+    CoreLogLevel.debug => tr('Debug', ru: 'Отладка', zh: '调试'),
+    CoreLogLevel.info => tr('Info', ru: 'Инфо', zh: '信息'),
+    CoreLogLevel.warning => tr('Warning', ru: 'Предупреждения', zh: '警告'),
+    CoreLogLevel.error => tr('Error', ru: 'Ошибки', zh: '错误'),
+    CoreLogLevel.none => tr('None', ru: 'Выкл', zh: '无'),
+  };
 }
 
 enum RuleAction {
-  proxy('Proxy'),
-  direct('Direct'),
-  block('Block');
+  proxy,
+  direct,
+  block;
 
-  const RuleAction(this.label);
-  final String label;
+  String get label => switch (this) {
+    RuleAction.proxy => tr('Proxy', ru: 'Прокси', zh: '代理'),
+    RuleAction.direct => tr('Direct', ru: 'Напрямую', zh: '直连'),
+    RuleAction.block => tr('Block', ru: 'Блок', zh: '拦截'),
+  };
 }
 
 enum RuleMatchType {
-  domain('Domain'),
-  ip('IP / CIDR');
+  domain,
+  ip;
 
-  const RuleMatchType(this.label);
-  final String label;
+  String get label => switch (this) {
+    RuleMatchType.domain => tr('Domain', ru: 'Домен', zh: '域名'),
+    RuleMatchType.ip => tr('IP / CIDR', ru: 'IP / CIDR', zh: 'IP / CIDR'),
+  };
 }
 
 /// Android per-app VPN split tunneling mode.
 enum SplitTunnelMode {
-  all('All apps'),
-  bypass('Bypass selected'),
-  only('Only selected');
+  all,
+  bypass,
+  only;
 
-  const SplitTunnelMode(this.label);
-  final String label;
+  String get label => switch (this) {
+    SplitTunnelMode.all => tr('All apps', ru: 'Все приложения', zh: '所有应用'),
+    SplitTunnelMode.bypass => tr(
+      'Bypass selected',
+      ru: 'Обход выбранных',
+      zh: '绕过所选应用',
+    ),
+    SplitTunnelMode.only => tr(
+      'Only selected',
+      ru: 'Только выбранные',
+      zh: '仅代理所选应用',
+    ),
+  };
 }
 
 /// User-defined routing rule applied ahead of default / catch-all rules.
@@ -235,7 +287,7 @@ class SettingsStore extends ChangeNotifier {
   bool showInMenuBar = true;
   bool dynamicColor = false;
   ServerSort defaultServerSort = ServerSort.fastest;
-  String language = 'English';
+  AppLanguage language = AppLanguage.en;
   String dismissedUpdateTag = '';
 
   Future<void> load() async {
@@ -330,6 +382,8 @@ class SettingsStore extends ChangeNotifier {
       'defaultServerSort',
       defaultServerSort,
     );
+    language = AppLanguage.parse(p.getString('language'));
+    L10n.setLanguage(language);
     deviceId = p.getString('deviceId') ?? deviceId;
     dismissedUpdateTag = p.getString('dismissedUpdateTag') ?? dismissedUpdateTag;
     _validateSettings();
@@ -340,6 +394,7 @@ class SettingsStore extends ChangeNotifier {
   void update(void Function(SettingsStore s) change) {
     change(this);
     _validateSettings();
+    L10n.setLanguage(language);
     notifyListeners();
     final p = _prefs;
     if (p == null) return;
@@ -385,6 +440,7 @@ class SettingsStore extends ChangeNotifier {
       ..setBool('showInMenuBar', showInMenuBar)
       ..setBool('dynamicColor', dynamicColor)
       ..setString('defaultServerSort', defaultServerSort.name)
+      ..setString('language', language.code)
       ..setString('deviceId', deviceId)
       ..setString('dismissedUpdateTag', dismissedUpdateTag);
   }

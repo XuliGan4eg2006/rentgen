@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import 'app_icon.dart';
@@ -105,16 +106,24 @@ class _RoutingRulesDialogState extends State<_RoutingRulesDialog> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              'Custom Routing Rules',
-                              style: TextStyle(
+                            Text(
+                              tr(
+                                'Custom Routing Rules',
+                                ru: 'Пользовательские правила маршрутизации',
+                                zh: '自定义路由规则',
+                              ),
+                              style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Evaluated top to bottom before default and catch-all rules',
+                              tr(
+                                'Evaluated top to bottom before default and catch-all rules',
+                                ru: 'Применяются сверху вниз перед стандартными правилами',
+                                zh: '按从上到下顺序在默认规则之前匹配',
+                              ),
                               style: TextStyle(
                                 fontSize: 12,
                                 color: AppColors.label,
@@ -210,7 +219,10 @@ class _RoutingRulesDialogState extends State<_RoutingRulesDialog> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      SmallButton(label: 'Add', onTap: _add),
+                      SmallButton(
+                        label: tr('Add', ru: 'Добавить', zh: '添加'),
+                        onTap: _add,
+                      ),
                     ],
                   ),
                   if (_error != null) ...[
@@ -234,7 +246,11 @@ class _RoutingRulesDialogState extends State<_RoutingRulesDialog> {
                               border: Border.all(color: AppColors.outline),
                             ),
                             child: Text(
-                              'No custom rules yet. Add domains (e.g. sberbank.ru, full:api.example.com, keyword:corp) or IPs/CIDRs above.',
+                              tr(
+                                'No custom rules yet. Add domains (e.g. sberbank.ru, full:api.example.com, keyword:corp) or IPs/CIDRs above.',
+                                ru: 'Пользовательских правил пока нет. Добавьте домены (например, sberbank.ru, full:api.example.com, keyword:corp) или IP/CIDR выше.',
+                                zh: '暂无自定义规则。请在上方添加域名（例如 example.com、full:api.example.com、keyword:corp）或 IP/CIDR。',
+                              ),
                               style: TextStyle(
                                 fontSize: 12,
                                 color: AppColors.label,

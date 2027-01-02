@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../models/core_activity.dart';
 import '../../state/app_controller.dart';
 import '../../state/settings.dart';
@@ -79,9 +80,13 @@ class _CoreActivityDialogState extends State<_CoreActivityDialog> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              'Xray Core Activity',
-                              style: TextStyle(
+                            Text(
+                              tr(
+                                'Xray Core Activity',
+                                ru: 'Активность Xray Core',
+                                zh: 'Xray 核心活动',
+                              ),
+                              style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -230,20 +235,20 @@ class _SummaryStrip extends StatelessWidget {
     return Row(
       children: [
         metric(
-          'Proxy',
+          tr('Proxy', ru: 'Прокси', zh: '代理'),
           CoreActivity.formatBytes(activity.proxyTotalBytes),
           valueColor: AppColors.primary,
           sub: '${activity.proxyConns} req',
         ),
         const SizedBox(width: 8),
         metric(
-          'Direct',
+          tr('Direct', ru: 'Напрямую', zh: '直连'),
           CoreActivity.formatBytes(activity.directTotalBytes),
           sub: '${activity.directConns} req',
         ),
         const SizedBox(width: 8),
         metric(
-          'Blocked',
+          tr('Blocked', ru: 'Заблокировано', zh: '已拦截'),
           '${activity.blockConns}',
           valueColor: activity.blockConns > 0
               ? AppColors2.warning

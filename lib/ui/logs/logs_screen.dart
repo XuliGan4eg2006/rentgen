@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../models/log_entry.dart';
 import '../../state/app_controller.dart';
 import '../../theme/tokens.dart';
@@ -62,13 +63,27 @@ class _LogsScreenState extends State<LogsScreen> {
   void _copyAll() {
     final lines = _visible();
     Clipboard.setData(ClipboardData(text: lines.join('\n')));
-    showToast(context, 'Copied ${_plural(lines.length, 'line')}');
+    showToast(
+      context,
+      tr(
+        'Copied ${_plural(lines.length, 'line')}',
+        ru: 'Скопировано: ${L10n.lineCount(lines.length, '${lines.length}')}',
+        zh: '已复制 ${lines.length} 行',
+      ),
+    );
   }
 
   Future<void> _openFolder() async {
     final dir = app.logs.directory;
     if (dir == null) {
-      showToast(context, 'Log file is not available on this platform');
+      showToast(
+        context,
+        tr(
+          'Log file is not available on this platform',
+          ru: 'Файл логов недоступен на этой платформе',
+          zh: '此平台不支持日志文件',
+        ),
+      );
       return;
     }
     try {
@@ -79,14 +94,23 @@ class _LogsScreenState extends State<LogsScreen> {
           : 'xdg-open';
       await Process.run(cmd, [dir]);
     } catch (_) {
-      if (mounted) showToast(context, 'Could not open $dir');
+      if (mounted) {
+        showToast(
+          context,
+          tr(
+            'Could not open $dir',
+            ru: 'Не удалось открыть $dir',
+            zh: '无法打开 $dir',
+          ),
+        );
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([app, app.logs]),
+      listenable: Listenable.merge([app, app.logs, app.settings]),
       builder: (context, _) {
         final lines = _visible();
         final running = app.isConnected;
@@ -96,9 +120,9 @@ class _LogsScreenState extends State<LogsScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             PageToolbar(
-              title: 'Logs',
+              title: tr('Logs', ru: 'Журнал', zh: '日志'),
               search: SearchField(
-                hint: 'Filter',
+                hint: tr('Filter', ru: 'Фильтр', zh: '筛选'),
                 width: 200,
                 onChanged: (v) => setState(() => _query = v),
               ),
@@ -106,25 +130,37 @@ class _LogsScreenState extends State<LogsScreen> {
                 ToolbarButton(
                   icon: _pausedAt == null ? AppIcons.pause : AppIcons.play,
                   tooltip: _pausedAt == null
-                      ? 'Pause live updates'
-                      : 'Resume live updates',
+                      ? tr(
+                          'Pause live updates',
+                          ru: 'Приостановить обновление',
+                          zh: '暂停实时更新',
+                        )
+                      : tr(
+                          'Resume live updates',
+                          ru: 'Возобновить обновление',
+                          zh: '恢复实时更新',
+                        ),
                   active: _pausedAt != null,
                   onTap: _togglePause,
                 ),
                 ToolbarButton(
                   icon: AppIcons.copy,
-                  tooltip: 'Copy all',
+                  tooltip: tr('Copy all', ru: 'Копировать всё', zh: '复制全部'),
                   onTap: _copyAll,
                 ),
                 if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS))
                   ToolbarButton(
                     icon: AppIcons.folder,
-                    tooltip: 'Open log folder',
+                    tooltip: tr(
+                      'Open log folder',
+                      ru: 'Открыть папку логов',
+                      zh: '打开日志文件夹',
+                    ),
                     onTap: _openFolder,
                   ),
                 ToolbarButton(
                   icon: AppIcons.trash,
-                  tooltip: 'Clear log',
+                  tooltip: tr('Clear log', ru: 'Очистить журнал', zh: '清空日志'),
                   onTap: app.logs.clear,
                 ),
               ],
@@ -153,10 +189,26 @@ class _LogsScreenState extends State<LogsScreen> {
                                 values: LogLevel.values,
                                 selected: _minLevel,
                                 label: (l) => switch (l) {
-                                  LogLevel.debug => 'Debug',
-                                  LogLevel.info => 'Info',
-                                  LogLevel.warning => 'Warning',
-                                  LogLevel.error => 'Error',
+                                  LogLevel.debug => tr(
+                                    'Debug',
+                                    ru: 'Отладка',
+                                    zh: '调试',
+                                  ),
+                                  LogLevel.info => tr(
+                                    'Info',
+                                    ru: 'Инфо',
+                                    zh: '信息',
+                                  ),
+                                  LogLevel.warning => tr(
+                                    'Warning',
+                                    ru: 'Предупреждения',
+                                    zh: '警告',
+                                  ),
+                                  LogLevel.error => tr(
+                                    'Error',
+                                    ru: 'Ошибки',
+                                    zh: '错误',
+                                  ),
                                 },
                                 onChanged: (l) => setState(() => _minLevel = l),
                               ),
@@ -183,13 +235,26 @@ class _LogsScreenState extends State<LogsScreen> {
                           Text(
                             running
                                 ? (app.corePid != null
-                                      ? 'Xray-core running · PID ${app.corePid}'
-                                      : 'Xray-core running')
-                                : 'Xray-core stopped',
+                                      ? '${tr('Xray-core running', ru: 'Xray-core запущен', zh: 'Xray-core 运行中')} · PID ${app.corePid}'
+                                      : tr(
+                                          'Xray-core running',
+                                          ru: 'Xray-core запущен',
+                                          zh: 'Xray-core 运行中',
+                                        ))
+                                : tr(
+                                    'Xray-core stopped',
+                                    ru: 'Xray-core остановлен',
+                                    zh: 'Xray-core 已停止',
+                                  ),
                           ),
-                          Text('${_thousands(app.logs.totalLines)} lines'),
                           Text(
-                            '${_plural(app.logs.warnings, 'warning')} · ${_plural(app.logs.errors, 'error')}',
+                            L10n.lineCount(
+                              app.logs.totalLines,
+                              _thousands(app.logs.totalLines),
+                            ),
+                          ),
+                          Text(
+                            '${L10n.warningCount(app.logs.warnings)} · ${L10n.errorCount(app.logs.errors)}',
                           ),
                           Text(
                             app.logs.displayPath,
@@ -225,7 +290,11 @@ class _LiveBadge extends StatelessWidget {
           StatusDot(on: live),
           const SizedBox(width: 8),
           Text(
-            paused ? 'Paused' : (live ? 'Live' : 'Idle'),
+            paused
+                ? tr('Paused', ru: 'Пауза', zh: '已暂停')
+                : (live
+                      ? tr('Live', ru: 'В реальном времени', zh: '实时')
+                      : tr('Idle', ru: 'Ожидание', zh: '空闲')),
             style: TextStyle(fontSize: 12, color: AppColors.label),
           ),
         ],
@@ -251,7 +320,7 @@ class _Console extends StatelessWidget {
       child: lines.isEmpty
           ? Center(
               child: Text(
-                'No log lines yet',
+                tr('No log lines yet', ru: 'Записей пока нет', zh: '暂无日志'),
                 style: TextStyle(fontSize: 13, color: AppColors.label),
               ),
             )

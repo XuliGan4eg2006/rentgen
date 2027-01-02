@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../models/server.dart';
 import '../../state/app_controller.dart';
 import '../../theme/tokens.dart';
@@ -143,8 +144,12 @@ class _ServerDetailsState extends State<ServerDetails> {
                       child: r.$3
                           ? Tooltip(
                               message: _reveal
-                                  ? 'Hide secrets'
-                                  : 'Click to reveal',
+                                  ? tr('Hide secrets', ru: 'Скрыть секреты', zh: '隐藏密钥')
+                                  : tr(
+                                      'Click to reveal',
+                                      ru: 'Нажмите, чтобы показать',
+                                      zh: '点击显示',
+                                    ),
                               child: GestureDetector(
                                 onTap: () => setState(() => _reveal = !_reveal),
                                 child: MouseRegion(
@@ -164,7 +169,7 @@ class _ServerDetailsState extends State<ServerDetails> {
                 Expanded(
                   child: IconLabelButton(
                     icon: AppIcons.edit,
-                    label: 'Edit',
+                    label: tr('Edit', ru: 'Изменить', zh: '编辑'),
                     onTap: widget.onEdit,
                   ),
                 ),
@@ -172,7 +177,7 @@ class _ServerDetailsState extends State<ServerDetails> {
                 Expanded(
                   child: IconLabelButton(
                     icon: AppIcons.qr,
-                    label: 'QR code',
+                    label: tr('QR code', ru: 'QR-код', zh: '二维码'),
                     onTap: widget.onShowQr,
                   ),
                 ),
@@ -180,7 +185,7 @@ class _ServerDetailsState extends State<ServerDetails> {
                 Expanded(
                   child: IconLabelButton(
                     icon: AppIcons.copy,
-                    label: 'Copy link',
+                    label: tr('Copy link', ru: 'Ссылка', zh: '复制链接'),
                     onTap: widget.onCopyLink,
                   ),
                 ),
@@ -189,7 +194,7 @@ class _ServerDetailsState extends State<ServerDetails> {
             const SizedBox(height: 14),
             IconLabelButton(
               icon: AppIcons.trash,
-              label: 'Delete server',
+              label: tr('Delete server', ru: 'Удалить сервер', zh: '删除服务器'),
               color: AppColors2.error,
               outlined: false,
               onTap: widget.onDelete,
@@ -227,11 +232,28 @@ class _ConnectButton extends StatelessWidget {
         status == ConnectionStatus.disconnecting;
     final busy = isActive && app.isBusy;
     final label = switch (status) {
-      ConnectionStatus.connected => 'Disconnect',
-      ConnectionStatus.connecting => 'Connecting…',
-      ConnectionStatus.disconnecting => 'Disconnecting…',
-      ConnectionStatus.disconnected =>
-        app.isConnected ? 'Switch to this server' : 'Connect',
+      ConnectionStatus.connected => tr(
+        'Disconnect',
+        ru: 'Отключиться',
+        zh: '断开连接',
+      ),
+      ConnectionStatus.connecting => tr(
+        'Connecting…',
+        ru: 'Подключение…',
+        zh: '正在连接…',
+      ),
+      ConnectionStatus.disconnecting => tr(
+        'Disconnecting…',
+        ru: 'Отключение…',
+        zh: '正在断开…',
+      ),
+      ConnectionStatus.disconnected => app.isConnected
+          ? tr(
+              'Switch to this server',
+              ru: 'Переключиться на этот сервер',
+              zh: '切换到此服务器',
+            )
+          : tr('Connect', ru: 'Подключиться', zh: '连接'),
     };
     final fg = glowing ? AppColors.onPrimaryContainer : AppColors.onPrimary;
 

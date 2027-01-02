@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../models/server.dart';
 import '../../theme/tokens.dart';
 
@@ -8,8 +9,9 @@ Color pingColorFor(Server s) => s.pingMs != null
     ? pingColor(s.pingMs)
     : (s.pingFailed ? AppColors2.error : AppColors.disabledPin);
 
-String pingLabel(Server s) =>
-    s.pingMs != null ? '${s.pingMs} ms' : (s.pingFailed ? 'Failed' : '—');
+String pingLabel(Server s) => s.pingMs != null
+    ? '${s.pingMs} ms'
+    : (s.pingFailed ? tr('Failed', ru: 'Ошибка', zh: '失败') : '—');
 
 /// Replaces stale latency with the state of this profile's current probe.
 class PingIndicator extends StatelessWidget {
@@ -26,8 +28,8 @@ class PingIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = switch (status) {
-      PingStatus.queued => 'Queued',
-      PingStatus.testing => 'Testing…',
+      PingStatus.queued => tr('Queued', ru: 'В очереди', zh: '排队中'),
+      PingStatus.testing => tr('Testing…', ru: 'Проверка…', zh: '测试中…'),
       PingStatus.idle => pingLabel(server),
     };
     final color = switch (status) {

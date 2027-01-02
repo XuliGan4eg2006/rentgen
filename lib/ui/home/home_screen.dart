@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/system_proxy.dart';
+import '../../l10n/app_strings.dart';
 import '../../models/core_activity.dart';
 import '../../models/server.dart';
 import '../../state/app_controller.dart';
@@ -39,7 +40,7 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: app,
+      listenable: Listenable.merge([app, app.settings]),
       builder: (context, _) {
         final sel = app.selected;
         final selLat = sel?.lat, selLon = sel?.lon;
@@ -163,13 +164,20 @@ class _EmptyState extends StatelessWidget {
           final textBlock = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'No servers yet',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              Text(
+                tr('No servers yet', ru: 'Серверов пока нет', zh: '暂无服务器'),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               const SizedBox(height: 4),
               Text(
-                'Add a subscription URL, or paste vless:// / vmess:// / trojan:// / ss:// links or Xray JSON.',
+                tr(
+                  'Add a subscription URL, or paste vless:// / vmess:// / trojan:// / ss:// links or Xray JSON.',
+                  ru: 'Добавьте URL подписки или вставьте ссылки vless:// / vmess:// / trojan:// / ss:// или JSON Xray.',
+                  zh: '添加订阅链接，或粘贴 vless:// / vmess:// / trojan:// / ss:// 链接或 Xray JSON 配置。',
+                ),
                 style: TextStyle(
                   fontSize: 13,
                   color: AppColors.onSurfaceVariant,
@@ -182,12 +190,20 @@ class _EmptyState extends StatelessWidget {
             runSpacing: 8,
             children: [
               _PrimaryButton(
-                label: 'Paste from clipboard',
+                label: tr(
+                  'Paste from clipboard',
+                  ru: 'Вставить из буфера',
+                  zh: '从剪贴板粘贴',
+                ),
                 outlined: true,
                 onTap: () => importFromClipboard(context, app),
               ),
               _PrimaryButton(
-                label: 'Add subscription',
+                label: tr(
+                  'Add subscription',
+                  ru: 'Добавить подписку',
+                  zh: '添加订阅',
+                ),
                 onTap: () => showAddSubscriptionDialog(context, app),
               ),
             ],
@@ -269,10 +285,14 @@ class _Toolbar extends StatelessWidget {
   final VoidCallback? onOpenSettings;
 
   static String _shortBypass(RoutingPreset p) => switch (p) {
-    RoutingPreset.bypassLanAndCountry => 'LAN & Local',
-    RoutingPreset.bypassLan => 'LAN',
-    RoutingPreset.global => 'Global',
-    RoutingPreset.rulesOnly => 'Custom rules',
+    RoutingPreset.bypassLanAndCountry => tr(
+      'LAN & Local',
+      ru: 'LAN и локальные',
+      zh: '局域网和本地',
+    ),
+    RoutingPreset.bypassLan => tr('LAN', ru: 'LAN', zh: '局域网'),
+    RoutingPreset.global => tr('Global', ru: 'Глобальный', zh: '全局'),
+    RoutingPreset.rulesOnly => tr('Custom rules', ru: 'Свои правила', zh: '自定义规则'),
   };
 
   @override
@@ -295,12 +315,24 @@ class _Toolbar extends StatelessWidget {
         minWidth: 210,
         items: [
           AppMenuItem(
-            label: watchdogOn ? 'Turn watchdog off' : 'Turn watchdog on',
+            label: watchdogOn
+                ? tr(
+                    'Turn watchdog off',
+                    ru: 'Отключить watchdog',
+                    zh: '关闭看门狗',
+                  )
+                : tr(
+                    'Turn watchdog on',
+                    ru: 'Включить watchdog',
+                    zh: '开启看门狗',
+                  ),
             icon: AppIcons.activity,
             onTap: app.toggleWatchdog,
           ),
           AppMenuItem(
-            label: app.watchdog.busy ? 'Checking…' : 'Check now',
+            label: app.watchdog.busy
+                ? tr('Checking…', ru: 'Проверка…', zh: '检测中…')
+                : tr('Check now', ru: 'Проверить сейчас', zh: '立即检查'),
             icon: AppIcons.refresh,
             onTap: watchdogOn && !app.watchdog.busy
                 ? app.checkWatchdogNow
@@ -308,21 +340,27 @@ class _Toolbar extends StatelessWidget {
           ),
           if (onOpenSettings != null)
             AppMenuItem(
-              label: 'Watchdog settings…',
+              label: tr(
+                'Watchdog settings…',
+                ru: 'Настройки watchdog…',
+                zh: '看门狗设置…',
+              ),
               icon: AppIcons.settings,
               onTap: onOpenSettings,
             ),
         ],
         builder: (context, open, toggle) => ToolbarButton(
           icon: AppIcons.activity,
-          tooltip: 'Watchdog · $watchdogSummary',
+          tooltip: '${tr('Watchdog', ru: 'Watchdog', zh: '看门狗')} · $watchdogSummary',
           active: watchdogOn || open,
           onTap: toggle,
         ),
       ),
       ToolbarButton(
         icon: app.testingLatency ? AppIcons.stop : AppIcons.bolt,
-        tooltip: app.testingLatency ? 'Stop ping checks' : 'Test latency',
+        tooltip: app.testingLatency
+            ? tr('Stop ping checks', ru: 'Остановить проверку пинга', zh: '停止延迟测试')
+            : tr('Test latency', ru: 'Проверить задержку', zh: '测试延迟'),
         busy: app.stoppingLatency,
         busyEffect: BusyEffect.pulse,
         onTap: app.testingLatency
@@ -331,26 +369,45 @@ class _Toolbar extends StatelessWidget {
       ),
       ToolbarButton(
         icon: AppIcons.refresh,
-        tooltip: 'Update subscriptions',
+        tooltip: tr(
+          'Update subscriptions',
+          ru: 'Обновить подписки',
+          zh: '更新订阅',
+        ),
         busy: app.updatingSubscriptions,
         onTap: app.updateSubscriptions,
       ),
       if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS))
         ToolbarButton(
           icon: AppIcons.copy,
-          tooltip: 'Copy shell proxy export',
+          tooltip: tr(
+            'Copy shell proxy export',
+            ru: 'Скопировать экспорт прокси для терминала',
+            zh: '复制终端代理导出命令',
+          ),
           onTap: () {
             final cmd = SystemProxy.shellExportCommand(
               httpPort: app.settings.httpPort,
               socksPort: app.settings.socksPort,
             );
             Clipboard.setData(ClipboardData(text: cmd));
-            showToast(context, 'Copied shell proxy export');
+            showToast(
+              context,
+              tr(
+                'Copied shell proxy export',
+                ru: 'Экспорт прокси скопирован',
+                zh: '已复制终端代理导出命令',
+              ),
+            );
           },
         ),
       ToolbarButton(
         icon: AppIcons.plus,
-        tooltip: 'Import from clipboard',
+        tooltip: tr(
+          'Import from clipboard',
+          ru: 'Импорт из буфера обмена',
+          zh: '从剪贴板导入',
+        ),
         onTap: () => importFromClipboard(context, app),
       ),
     ];
@@ -359,7 +416,7 @@ class _Toolbar extends StatelessWidget {
       builder: (context, c) {
         if (c.maxWidth < 780) {
           return PageToolbar(
-            title: 'Home',
+            title: tr('Home', ru: 'Главная', zh: '主页'),
             bordered: false,
             actions: actionWidgets,
           );
@@ -376,14 +433,14 @@ class _Toolbar extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       _FloatingInfoPill(
-                        prefix: 'Mode:',
+                        prefix: tr('Mode:', ru: 'Режим:', zh: '模式：'),
                         value: modeValue,
                         onTap: onOpenSettings,
                       ),
                       if (showBypass) ...[
                         const SizedBox(width: 8),
                         _FloatingInfoPill(
-                          prefix: 'Bypass:',
+                          prefix: tr('Bypass:', ru: 'Обход:', zh: '绕过：'),
                           value: _shortBypass(app.settings.routingPreset),
                           onTap: onOpenSettings,
                         ),
@@ -394,7 +451,7 @@ class _Toolbar extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               _FloatingActionPill(
-                label: 'Inspect Core',
+                label: tr('Inspect Core', ru: 'Диагностика ядра', zh: '查看核心'),
                 onTap: () => showCoreActivityDialog(context, app),
               ),
               const SizedBox(width: 8),
@@ -518,10 +575,26 @@ class _MobileStatusCard extends StatelessWidget {
       builder: (context, _) {
         final status = app.status;
         final title = switch (status) {
-          ConnectionStatus.connected => 'Connected',
-          ConnectionStatus.connecting => 'Connecting…',
-          ConnectionStatus.disconnecting => 'Disconnecting…',
-          ConnectionStatus.disconnected => 'Not connected',
+          ConnectionStatus.connected => tr(
+            'Connected',
+            ru: 'Подключено',
+            zh: '已连接',
+          ),
+          ConnectionStatus.connecting => tr(
+            'Connecting…',
+            ru: 'Подключение…',
+            zh: '正在连接…',
+          ),
+          ConnectionStatus.disconnecting => tr(
+            'Disconnecting…',
+            ru: 'Отключение…',
+            zh: '正在断开…',
+          ),
+          ConnectionStatus.disconnected => tr(
+            'Not connected',
+            ru: 'Не подключено',
+            zh: '未连接',
+          ),
         };
         final ip = app.isConnected ? app.exitIp : null;
         final a = app.coreActivity;
@@ -574,8 +647,14 @@ class _MobileStatusCard extends StatelessWidget {
               const SizedBox(height: 4),
               Text(
                 app.isConnected
-                    ? (ip != null ? 'Exit IP $ip' : 'Tunnel active')
-                    : 'Tap Connect to route traffic through Xray',
+                    ? (ip != null
+                          ? '${tr('Exit IP', ru: 'Внешний IP', zh: '出口 IP')} $ip'
+                          : tr('Tunnel active', ru: 'Туннель активен', zh: '隧道已激活'))
+                    : tr(
+                        'Tap Connect to route traffic through Xray',
+                        ru: 'Нажмите «Подключиться», чтобы направить трафик через Xray',
+                        zh: '点击“连接”以通过 Xray 转发流量',
+                      ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 12, color: AppColors.label),

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/app_updater.dart';
 import '../../core/latency.dart';
 import '../../core/system_proxy.dart';
+import '../../l10n/app_strings.dart';
 import '../../models/server_sort.dart';
 import '../../state/app_controller.dart';
 import '../../state/settings.dart';
@@ -50,14 +51,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   SettingsStore get s => widget.app.settings;
 
-  String _ago(DateTime? t) {
-    if (t == null) return 'never updated';
-    final d = DateTime.now().difference(t);
-    if (d.inMinutes < 1) return 'updated just now';
-    if (d.inHours < 1) return 'updated ${d.inMinutes} min ago';
-    if (d.inDays < 1) return 'updated ${d.inHours} h ago';
-    return 'updated ${d.inDays} day${d.inDays == 1 ? '' : 's'} ago';
-  }
+  String _ago(DateTime? t) => L10n.updatedAgo(t);
 
   bool _validPort(String v, int other) {
     final n = int.tryParse(v);
@@ -95,18 +89,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (!app.linuxTunCapsGranted) {
           showToast(
             context,
-            'TUN mode needs CAP_NET_ADMIN — click Grant caps or connect to enter your password',
+            tr(
+              'TUN mode needs CAP_NET_ADMIN — click Grant caps or connect to enter your password',
+              ru: 'Режиму TUN требуется CAP_NET_ADMIN — нажмите «Выдать права» или подключитесь для ввода пароля',
+              zh: 'TUN 模式需要 CAP_NET_ADMIN — 点击“授予权限”或在连接时输入密码',
+            ),
           );
         }
       } else if (!kIsWeb && Platform.isWindows) {
         showToast(
           context,
-          'Windows TUN uses Wintun — run Rentgen as Administrator to create the TUN adapter',
+          tr(
+            'Windows TUN uses Wintun — run Rentgen as Administrator to create the TUN adapter',
+            ru: 'Windows TUN использует Wintun — запустите Rentgen от имени администратора для создания адаптера',
+            zh: 'Windows TUN 使用 Wintun — 请以管理员身份运行 Rentgen 以创建 TUN 适配器',
+          ),
         );
       } else {
         showToast(
           context,
-          'Native TUN uses macOS VPN extension (requires signed build — see docs/native-vpn.md)',
+          tr(
+            'Native TUN uses macOS VPN extension (requires signed build — see docs/native-vpn.md)',
+            ru: 'Нативный TUN использует VPN-расширение macOS (требуется подписанная сборка — см. docs/native-vpn.md)',
+            zh: '原生 TUN 使用 macOS VPN 扩展（需要签名版本 — 请参阅 docs/native-vpn.md）',
+          ),
         );
       }
     }
@@ -122,10 +128,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool get _isMobile => _isAndroid || _isIOS;
 
   List<_Section> _sections() => [
-    _Section('CONNECTION', [
+    _Section(tr('CONNECTION', ru: 'ПОДКЛЮЧЕНИЕ', zh: '连接'), [
       if (_isMobile)
         _Row(
-          'Mode',
+          tr('Mode', ru: 'Режим', zh: '模式'),
           Text(
             _isIOS ? 'iOS VPN' : 'Android VPN',
             style: TextStyle(
@@ -135,14 +141,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           description: _isIOS
-              ? 'Routes all device apps through iOS NetworkExtension + libXray'
-              : 'Routes all device apps through Android VpnService + libXray',
+              ? tr(
+                  'Routes all device apps through iOS NetworkExtension + libXray',
+                  ru: 'Направляет трафик всех приложений через iOS NetworkExtension + libXray',
+                  zh: '通过 iOS NetworkExtension + libXray 代理所有设备应用',
+                )
+              : tr(
+                  'Routes all device apps through Android VpnService + libXray',
+                  ru: 'Направляет трафик всех приложений через Android VpnService + libXray',
+                  zh: '通过 Android VpnService + libXray 代理所有设备应用',
+                ),
         )
       else
         _Row(
-          'Mode',
-          description:
-              'TUN routes all apps; proxy only apps that respect system settings',
+          tr('Mode', ru: 'Режим', zh: '模式'),
+          description: tr(
+            'TUN routes all apps; proxy only apps that respect system settings',
+            ru: 'TUN перенаправляет все приложения; прокси — только поддерживающие системный прокси',
+            zh: 'TUN 代理所有应用；系统代理仅代理遵循系统设置的应用',
+          ),
           Segmented<ConnectionMode>(
             values: ConnectionMode.values,
             selected: s.mode,
@@ -152,40 +169,58 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       if (!kIsWeb && Platform.isLinux)
         _Row(
-          'TUN permissions',
+          tr('TUN permissions', ru: 'Права TUN', zh: 'TUN 权限'),
           description: app.linuxTunCapsGranted
-              ? 'CAP_NET_ADMIN & routing ready — TUN mode works without root'
-              : 'Grant CAP_NET_ADMIN & configure rp_filter for TUN mode (asks for password)',
+              ? tr(
+                  'CAP_NET_ADMIN & routing ready — TUN mode works without root',
+                  ru: 'CAP_NET_ADMIN и маршрутизация настроены — TUN работает без root',
+                  zh: 'CAP_NET_ADMIN 与路由已就绪 — TUN 模式无需 root 运行',
+                )
+              : tr(
+                  'Grant CAP_NET_ADMIN & configure rp_filter for TUN mode (asks for password)',
+                  ru: 'Выдать CAP_NET_ADMIN и настроить rp_filter для TUN (потребуется пароль)',
+                  zh: '授予 CAP_NET_ADMIN 并配置 rp_filter 以启用 TUN 模式（需要输入密码）',
+                ),
           SmallButton(
             label: app.grantingLinuxTunCaps
-                ? 'Authorizing…'
-                : (app.linuxTunCapsGranted ? 'Granted ✓' : 'Grant caps'),
+                ? tr('Authorizing…', ru: 'Авторизация…', zh: '授权中…')
+                : (app.linuxTunCapsGranted
+                      ? tr('Granted ✓', ru: 'Выдано ✓', zh: '已授予 ✓')
+                      : tr('Grant caps', ru: 'Выдать права', zh: '授予权限')),
             busy: app.grantingLinuxTunCaps,
             onTap: app.grantingLinuxTunCaps ? null : app.grantLinuxTunCaps,
           ),
         ),
       _Row(
-        'Connect on launch',
+        tr('Connect on launch', ru: 'Подключаться при запуске', zh: '启动时自动连接'),
         AppSwitch(
-          label: 'Connect on launch',
+          label: tr('Connect on launch', ru: 'Подключаться при запуске', zh: '启动时自动连接'),
           value: s.connectOnLaunch,
           onChanged: (v) => s.update((s) => s.connectOnLaunch = v),
         ),
       ),
       _Row(
-        'Reconnect automatically',
-        description: 'After sleep or network change',
+        tr('Reconnect automatically', ru: 'Переподключаться автоматически', zh: '自动重连'),
+        description: tr(
+          'After sleep or network change',
+          ru: 'После сна или смены сети',
+          zh: '休眠唤醒或切换网络后',
+        ),
         AppSwitch(
-          label: 'Reconnect automatically',
+          label: tr('Reconnect automatically', ru: 'Переподключаться автоматически', zh: '自动重连'),
           value: s.reconnectAutomatically,
           onChanged: (v) => s.update((s) => s.reconnectAutomatically = v),
         ),
       ),
     ]),
-    _Section('PING', [
+    _Section(tr('PING', ru: 'ПИНГ', zh: '延迟测试'), [
       _Row(
-        'Parallel pingers',
-        description: '1–32 configs at once. Changes apply to the next run.',
+        tr('Parallel pingers', ru: 'Параллельные проверки', zh: '并发测试数'),
+        description: tr(
+          '1–32 configs at once. Changes apply to the next run.',
+          ru: 'От 1 до 32 конфигов одновременно. Применится при следующем запуске.',
+          zh: '同时测试 1–32 个配置，下次测试生效。',
+        ),
         AppTextField(
           value: '${s.pingConcurrency}',
           width: 72,
@@ -195,8 +230,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Timeout (seconds)',
-        description: '1–60 seconds per request or core startup.',
+        tr('Timeout (seconds)', ru: 'Таймаут (секунды)', zh: '超时时间（秒）'),
+        description: tr(
+          '1–60 seconds per request or core startup.',
+          ru: '1–60 секунд на запрос или запуск ядра.',
+          zh: '每次请求或核心启动 1–60 秒。',
+        ),
         AppTextField(
           value: '${s.pingTimeoutSeconds}',
           width: 72,
@@ -206,8 +245,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Attempts per config',
-        description: '1–10 requests. Keeps the fastest successful result.',
+        tr('Attempts per config', ru: 'Попыток на конфиг', zh: '每配置测试次数'),
+        description: tr(
+          '1–10 requests. Keeps the fastest successful result.',
+          ru: '1–10 запросов. Сохраняется лучший успешный результат.',
+          zh: '1–10 次请求，保留最快的成功结果。',
+        ),
         AppTextField(
           value: '${s.pingAttempts}',
           width: 72,
@@ -217,32 +260,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     ]),
-    _Section('WATCHDOG', [
+    _Section(tr('WATCHDOG', ru: 'WATCHDOG', zh: '看门狗'), [
       _Row(
-        'Watch the connection',
+        tr('Watch the connection', ru: 'Следить за соединением', zh: '监控连接状态'),
         description: s.watchdogEnabled
             ? app.watchdog.snapshot.summary(enabled: true)
-            : 'Periodically probe the tunnel and swap out a dead config',
+            : tr(
+                'Periodically probe the tunnel and swap out a dead config',
+                ru: 'Периодически проверять туннель и переключаться при сбое',
+                zh: '定期检测隧道并在节点失效时自动切换',
+              ),
         AppSwitch(
-          label: 'Watch the connection',
+          label: tr('Watch the connection', ru: 'Следить за соединением', zh: '监控连接状态'),
           value: s.watchdogEnabled,
           onChanged: (v) => s.update((s) => s.watchdogEnabled = v),
         ),
       ),
       _Row(
-        'Health check',
+        tr('Health check', ru: 'Проверка связи', zh: '健康检查'),
         description: s.watchdogEnabled
-            ? 'Next check: ${app.watchdog.snapshot.nextCheckLabel(DateTime.now(), enabled: true)}'
-            : 'Enable the watchdog to run periodic health checks',
+            ? '${tr('Next check:', ru: 'След. проверка:', zh: '下次检查：')} ${app.watchdog.snapshot.nextCheckLabel(DateTime.now(), enabled: true)}'
+            : tr(
+                'Enable the watchdog to run periodic health checks',
+                ru: 'Включите watchdog для регулярных проверок',
+                zh: '启用看门狗以运行定期健康检查',
+              ),
         SmallButton(
-          label: app.watchdog.busy ? 'Checking…' : 'Check now',
+          label: app.watchdog.busy
+              ? tr('Checking…', ru: 'Проверка…', zh: '检查中…')
+              : tr('Check now', ru: 'Проверить', zh: '立即检查'),
           busy: app.watchdog.busy,
           onTap: s.watchdogEnabled ? app.checkWatchdogNow : null,
         ),
       ),
       _Row(
-        'Check interval (seconds)',
-        description: '5–3600 seconds between checks.',
+        tr('Check interval (seconds)', ru: 'Интервал проверки (сек)', zh: '检查间隔（秒）'),
+        description: tr(
+          '5–3600 seconds between checks.',
+          ru: '5–3600 секунд между проверками.',
+          zh: '每次检查间隔 5–3600 秒。',
+        ),
         AppTextField(
           value: '${s.watchdogIntervalSeconds}',
           width: 72,
@@ -253,8 +310,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Proxy check URL',
-        description: 'URL fetched through the running proxy',
+        tr('Proxy check URL', ru: 'URL проверки прокси', zh: '代理检测 URL'),
+        description: tr(
+          'URL fetched through the running proxy',
+          ru: 'Адрес, запрашиваемый через активный прокси',
+          zh: '通过当前代理访问的测试地址',
+        ),
         AppTextField(
           value: s.watchdogProxyUrl,
           validator: isValidProbeUrl,
@@ -262,17 +323,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Check direct connection too',
-        description: 'Also probe without the proxy to detect local outages',
+        tr('Check direct connection too', ru: 'Проверять и прямое соединение', zh: '同时检测直连网络'),
+        description: tr(
+          'Also probe without the proxy to detect local outages',
+          ru: 'Также проверять без прокси, чтобы выявить пропажу интернета',
+          zh: '不使用代理进行检测以判断本地网络是否中断',
+        ),
         AppSwitch(
-          label: 'Check direct connection too',
+          label: tr('Check direct connection too', ru: 'Проверять и прямое соединение', zh: '同时检测直连网络'),
           value: s.watchdogCheckInternet,
           onChanged: (v) => s.update((s) => s.watchdogCheckInternet = v),
         ),
       ),
       _Row(
-        'Direct check URL',
-        description: 'URL fetched directly without the proxy',
+        tr('Direct check URL', ru: 'URL прямой проверки', zh: '直连检测 URL'),
+        description: tr(
+          'URL fetched directly without the proxy',
+          ru: 'Адрес, запрашиваемый напрямую без прокси',
+          zh: '不经过代理直接访问的测试地址',
+        ),
         AppTextField(
           value: s.watchdogInternetUrl,
           validator: isValidProbeUrl,
@@ -280,8 +349,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Check timeout (seconds)',
-        description: '1–60 seconds per probe request.',
+        tr('Check timeout (seconds)', ru: 'Таймаут проверки (сек)', zh: '检测超时（秒）'),
+        description: tr(
+          '1–60 seconds per probe request.',
+          ru: '1–60 секунд на один проверочный запрос.',
+          zh: '单次探测请求 1–60 秒。',
+        ),
         AppTextField(
           value: '${s.watchdogTimeoutSeconds}',
           width: 72,
@@ -292,8 +365,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Failures before acting',
-        description: '1–20 consecutive failed checks before declaring dead.',
+        tr('Failures before acting', ru: 'Ошибок до срабатывания', zh: '触发切换前失败次数'),
+        description: tr(
+          '1–20 consecutive failed checks before declaring dead.',
+          ru: '1–20 неудачных проверок подряд до признания сервера нерабочим.',
+          zh: '连续失败 1–20 次后判定节点失效。',
+        ),
         AppTextField(
           value: '${s.watchdogFailures}',
           width: 72,
@@ -303,29 +380,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Switch to a working config',
-        description:
-            'Probe other servers and reconnect to the first working one',
+        tr('Switch to a working config', ru: 'Переключаться на рабочий конфиг', zh: '自动切换到可用节点'),
+        description: tr(
+          'Probe other servers and reconnect to the first working one',
+          ru: 'Проверить другие серверы и переключиться на первый рабочий',
+          zh: '探测其他服务器并重连至第一个可用节点',
+        ),
         AppSwitch(
-          label: 'Switch to a working config',
+          label: tr('Switch to a working config', ru: 'Переключаться на рабочий конфиг', zh: '自动切换到可用节点'),
           value: s.watchdogAutoSwitch,
           onChanged: (v) => s.update((s) => s.watchdogAutoSwitch = v),
         ),
       ),
       _Row(
-        'Pre-check other configs',
-        description:
-            'Test other servers in the background, so a dead one is swapped '
-            'for a server known to work without waiting for a probe',
+        tr('Pre-check other configs', ru: 'Предпроверка резервных конфигов', zh: '后台预检备用节点'),
+        description: tr(
+          'Test other servers in the background, so a dead one is swapped for a server known to work without waiting for a probe',
+          ru: 'Проверять другие серверы в фоне, чтобы при сбое сразу переключиться на заведомо рабочий',
+          zh: '在后台测试其他节点，失效时无需等待即可立即热切换',
+        ),
         AppSwitch(
-          label: 'Pre-check other configs',
+          label: tr('Pre-check other configs', ru: 'Предпроверка резервных конфигов', zh: '后台预检备用节点'),
           value: s.watchdogHotSwap,
           onChanged: (v) => s.update((s) => s.watchdogHotSwap = v),
         ),
       ),
       _Row(
-        'Pre-check interval (seconds)',
-        description: '60–86400 seconds between background checks.',
+        tr('Pre-check interval (seconds)', ru: 'Интервал предпроверки (сек)', zh: '预检间隔（秒）'),
+        description: tr(
+          '60–86400 seconds between background checks.',
+          ru: '60–86400 секунд между фоновыми проверками.',
+          zh: '后台预检间隔 60–86400 秒。',
+        ),
         AppTextField(
           value: '${s.watchdogHotSwapIntervalSeconds}',
           width: 72,
@@ -336,17 +422,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Only switch while direct link works',
-        description: 'Leave the current server alone if local internet is down',
+        tr('Only switch while direct link works', ru: 'Переключать только при живом интернете', zh: '仅在直连正常时切换'),
+        description: tr(
+          'Leave the current server alone if local internet is down',
+          ru: 'Не менять сервер, если пропал локальный доступ в интернет',
+          zh: '本地网络中断时保持当前节点不变',
+        ),
         AppSwitch(
-          label: 'Only switch while direct link works',
+          label: tr('Only switch while direct link works', ru: 'Переключать только при живом интернете', zh: '仅在直连正常时切换'),
           value: s.watchdogRequireInternet,
           onChanged: (v) => s.update((s) => s.watchdogRequireInternet = v),
         ),
       ),
       _Row(
-        'Cooldown between switches (seconds)',
-        description: '0–3600 seconds to wait before switching again.',
+        tr('Cooldown between switches (seconds)', ru: 'Пауза между переключениями (сек)', zh: '切换冷却时间（秒）'),
+        description: tr(
+          '0–3600 seconds to wait before switching again.',
+          ru: '0–3600 секунд ожидания перед повторным переключением.',
+          zh: '再次切换前等待 0–3600 秒。',
+        ),
         AppTextField(
           value: '${s.watchdogCooldownSeconds}',
           width: 72,
@@ -357,8 +451,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Configs tried per switch',
-        description: 'Max servers probed per switch (0 = all).',
+        tr('Configs tried per switch', ru: 'Конфигов на переключение', zh: '每次切换尝试节点数'),
+        description: tr(
+          'Max servers probed per switch (0 = all).',
+          ru: 'Максимум проверяемых серверов за раз (0 = все).',
+          zh: '每次切换最多探测的服务器数量（0 = 全部）。',
+        ),
         AppTextField(
           value: '${s.watchdogCandidates}',
           width: 72,
@@ -368,9 +466,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     ], pinnedColumn: 0),
-    _Section('ROUTING', [
+    _Section(tr('ROUTING', ru: 'МАРШРУТИЗАЦИЯ', zh: '路由'), [
       _Row(
-        'Preset',
+        tr('Preset', ru: 'Профиль маршрутизации', zh: '路由预设'),
         PopupSelect<RoutingPreset>(
           values: RoutingPreset.values,
           selected: s.routingPreset,
@@ -379,7 +477,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Domain strategy',
+        tr('Domain strategy', ru: 'Стратегия доменов', zh: '域名策略'),
         PopupSelect<DomainStrategy>(
           values: DomainStrategy.values,
           selected: s.domainStrategy,
@@ -388,57 +486,83 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Block ads',
+        tr('Block ads', ru: 'Блокировать рекламу', zh: '拦截广告'),
         description: 'geosite:category-ads-all',
         AppSwitch(
-          label: 'Block ads',
+          label: tr('Block ads', ru: 'Блокировать рекламу', zh: '拦截广告'),
           value: s.blockAds,
           onChanged: (v) => s.update((s) => s.blockAds = v),
         ),
       ),
       if (app.supportsSplitTunneling)
         _Row(
-          'Per-app split tunneling',
+          tr('Per-app split tunneling', ru: 'Раздельное туннелирование приложений', zh: '分应用代理'),
           description: switch (s.splitTunnelMode) {
-            SplitTunnelMode.all => 'All apps routed through VPN',
+            SplitTunnelMode.all => tr(
+              'All apps routed through VPN',
+              ru: 'Все приложения идут через VPN',
+              zh: '所有应用均通过 VPN 路由',
+            ),
             SplitTunnelMode.bypass => s.splitTunnelApps.isEmpty
-                ? 'All apps routed through VPN'
-                : 'Bypassing ${s.splitTunnelApps.length} app${s.splitTunnelApps.length == 1 ? '' : 's'}',
+                ? tr(
+                    'All apps routed through VPN',
+                    ru: 'Все приложения идут через VPN',
+                    zh: '所有应用均通过 VPN 路由',
+                  )
+                : tr(
+                    'Bypassing ${L10n.appCount(s.splitTunnelApps.length)}',
+                    ru: 'В обход VPN: ${L10n.appCount(s.splitTunnelApps.length)}',
+                    zh: '已绕过 ${L10n.appCount(s.splitTunnelApps.length)}',
+                  ),
             SplitTunnelMode.only => s.splitTunnelApps.isEmpty
-                ? 'All apps routed through VPN'
-                : 'Proxying only ${s.splitTunnelApps.length} app${s.splitTunnelApps.length == 1 ? '' : 's'}',
+                ? tr(
+                    'All apps routed through VPN',
+                    ru: 'Все приложения идут через VPN',
+                    zh: '所有应用均通过 VPN 路由',
+                  )
+                : tr(
+                    'Proxying only ${L10n.appCount(s.splitTunnelApps.length)}',
+                    ru: 'Через VPN только: ${L10n.appCount(s.splitTunnelApps.length)}',
+                    zh: '仅代理 ${L10n.appCount(s.splitTunnelApps.length)}',
+                  ),
           },
           SmallButton(
-            label: 'Configure…',
+            label: tr('Configure…', ru: 'Настроить…', zh: '配置…'),
             onTap: () => showSplitTunnelDialog(context, app),
           ),
         ),
       _Row(
-        'Custom rules',
+        tr('Custom rules', ru: 'Пользовательские правила', zh: '自定义规则'),
         description: s.customRuleCount == 0
-            ? 'No custom rules'
-            : '${s.customRuleCount} active rule${s.customRuleCount == 1 ? '' : 's'}',
+            ? tr('No custom rules', ru: 'Нет правил', zh: '暂无自定义规则')
+            : L10n.ruleCount(s.customRuleCount),
         SmallButton(
-          label: 'Edit rules…',
+          label: tr('Edit rules…', ru: 'Правила…', zh: '编辑规则…'),
           onTap: () => showRoutingRulesDialog(context, s),
         ),
       ),
       _Row(
-        'Apply rules to JSON profiles',
-        description:
-            'Prepend custom rules, AdBlock and bypass preset into subscription JSON configs',
+        tr('Apply rules to JSON profiles', ru: 'Применять правила к JSON-профилям', zh: '对 JSON 配置应用规则'),
+        description: tr(
+          'Prepend custom rules, AdBlock and bypass preset into subscription JSON configs',
+          ru: 'Добавлять свои правила, AdBlock и обход в JSON-конфиги из подписок',
+          zh: '将自定义规则、广告拦截和绕过预设注入订阅的 JSON 配置中',
+        ),
         AppSwitch(
-          label: 'Apply rules to JSON profiles',
+          label: tr('Apply rules to JSON profiles', ru: 'Применять правила к JSON-профилям', zh: '对 JSON 配置应用规则'),
           value: s.applyRoutingToJsonProfiles,
           onChanged: (v) => s.update((s) => s.applyRoutingToJsonProfiles = v),
         ),
       ),
       _Row(
-        'Sniffing route-only',
-        description:
-            'Match domains for routing without rewriting destination IPs',
+        tr('Sniffing route-only', ru: 'Сниффинг только для маршрутизации', zh: '仅用于路由的流量探测'),
+        description: tr(
+          'Match domains for routing without rewriting destination IPs',
+          ru: 'Определять домены для правил без подмены целевого IP',
+          zh: '仅匹配域名以进行路由分流，不重写目标 IP',
+        ),
         AppSwitch(
-          label: 'Sniffing route-only',
+          label: tr('Sniffing route-only', ru: 'Сниффинг только для маршрутизации', zh: '仅用于路由的流量探测'),
           value: s.sniffingRouteOnly,
           onChanged: (v) => s.update((s) => s.sniffingRouteOnly = v),
         ),
@@ -446,8 +570,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ]),
     _Section('DNS', [
       _Row(
-        'Remote DNS',
-        description: 'Resolved through the proxy',
+        tr('Remote DNS', ru: 'Удалённый DNS', zh: '远程 DNS'),
+        description: tr(
+          'Resolved through the proxy',
+          ru: 'Резолвится через прокси',
+          zh: '通过代理解析',
+        ),
         AppTextField(
           value: s.remoteDns,
           validator: (v) => v.isNotEmpty,
@@ -455,8 +583,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Direct DNS',
-        description: 'For direct routes',
+        tr('Direct DNS', ru: 'Прямой DNS', zh: '直连 DNS'),
+        description: tr(
+          'For direct routes',
+          ru: 'Для прямых маршрутов',
+          zh: '用于直连路由',
+        ),
         AppTextField(
           value: s.directDns,
           validator: (v) => v.isNotEmpty,
@@ -465,7 +597,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       _Row(
         'FakeDNS',
-        description: 'Faster first connection in TUN mode',
+        description: tr(
+          'Faster first connection in TUN mode',
+          ru: 'Ускоряет первое подключение в режиме TUN',
+          zh: '加快 TUN 模式下的首次连接速度',
+        ),
         AppSwitch(
           label: 'FakeDNS',
           value: s.fakeDns,
@@ -473,9 +609,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     ]),
-    _Section('LOCAL PROXY', [
+    _Section(tr('LOCAL PROXY', ru: 'ЛОКАЛЬНЫЙ ПРОКСИ', zh: '本地代理'), [
       _Row(
-        'SOCKS port',
+        tr('SOCKS port', ru: 'Порт SOCKS', zh: 'SOCKS 端口'),
         AppTextField(
           width: 90,
           numeric: true,
@@ -485,7 +621,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'HTTP port',
+        tr('HTTP port', ru: 'Порт HTTP', zh: 'HTTP 端口'),
         AppTextField(
           width: 90,
           numeric: true,
@@ -495,72 +631,99 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Allow connections from LAN',
-        description: 'Share the proxy with other devices',
+        tr('Allow connections from LAN', ru: 'Разрешить подключения из LAN', zh: '允许局域网连接'),
+        description: tr(
+          'Share the proxy with other devices',
+          ru: 'Раздавать прокси другим устройствам в локальной сети',
+          zh: '向局域网内的其他设备共享代理',
+        ),
         AppSwitch(
-          label: 'Allow connections from LAN',
+          label: tr('Allow connections from LAN', ru: 'Разрешить подключения из LAN', zh: '允许局域网连接'),
           value: s.allowLan,
           onChanged: (v) => s.update((s) => s.allowLan = v),
         ),
       ),
       if (!_isMobile)
         _Row(
-          'Shell proxy export',
-          description: 'Copy http_proxy / https_proxy / all_proxy for terminal tools',
+          tr('Shell proxy export', ru: 'Экспорт прокси для терминала', zh: '终端代理环境变量'),
+          description: tr(
+            'Copy http_proxy / https_proxy / all_proxy for terminal tools',
+            ru: 'Скопировать http_proxy / https_proxy / all_proxy для консоли',
+            zh: '复制适用于终端工具的 http_proxy / https_proxy / all_proxy 命令',
+          ),
           SmallButton(
-            label: 'Copy export',
+            label: tr('Copy export', ru: 'Копировать', zh: '复制命令'),
             onTap: () {
               final cmd = SystemProxy.shellExportCommand(
                 httpPort: s.httpPort,
                 socksPort: s.socksPort,
               );
               Clipboard.setData(ClipboardData(text: cmd));
-              showToast(context, 'Copied shell proxy export');
+              showToast(
+                context,
+                tr(
+                  'Copied shell proxy export',
+                  ru: 'Экспорт прокси скопирован',
+                  zh: '已复制终端代理导出命令',
+                ),
+              );
             },
           ),
         ),
     ]),
-    _Section('CORE', [
+    _Section(tr('CORE', ru: 'ЯДРО', zh: '核心'), [
       if (_isMobile)
         _Row(
           'Xray-core',
           Text(
-            app.coreVersion != null ? 'v${app.coreVersion}' : 'Bundled',
+            app.coreVersion != null
+                ? 'v${app.coreVersion}'
+                : tr('Bundled', ru: 'Встроено', zh: '已内置'),
             style: TextStyle(
               fontSize: 12,
               color: AppColors.onSurfaceVariant,
               fontFeatures: kTabular,
             ),
           ),
-          description: 'Embedded libXray with bundled geoip.dat & geosite.dat',
+          description: tr(
+            'Embedded libXray with bundled geoip.dat & geosite.dat',
+            ru: 'Встроенный libXray с базами geoip.dat и geosite.dat',
+            zh: '内置 libXray 以及 geoip.dat 和 geosite.dat 规则库',
+          ),
         )
       else ...[
         _Row(
           'Xray-core',
           description: app.coreInstallProgress != null
-              ? 'Downloading… ${(app.coreInstallProgress! * 100).round()}%'
+              ? '${tr('Downloading…', ru: 'Загрузка…', zh: '正在下载…')} ${(app.coreInstallProgress! * 100).round()}%'
               : app.coreVersion != null
-              ? 'Installed: ${app.coreVersion}'
-              : 'Not installed — downloads automatically on first connect',
+              ? '${tr('Installed:', ru: 'Установлено:', zh: '已安装：')} ${app.coreVersion}'
+              : tr(
+                  'Not installed — downloads automatically on first connect',
+                  ru: 'Не установлено — загрузится автоматически при первом подключении',
+                  zh: '未安装 — 首次连接时将自动下载',
+                ),
           SmallButton(
-            label: app.coreVersion == null ? 'Install' : 'Check for updates',
+            label: app.coreVersion == null
+                ? tr('Install', ru: 'Установить', zh: '安装')
+                : tr('Check for updates', ru: 'Проверить обновления', zh: '检查更新'),
             busy: _checkingCore || app.coreInstallProgress != null,
             onTap: _checkCore,
           ),
         ),
         _Row(
-          'Geo files',
+          tr('Geo files', ru: 'Базы Geo', zh: 'Geo 规则库'),
           description:
               'geoip.dat, geosite.dat · ${_ago(app.installer?.geoUpdatedAt)}',
           SmallButton(
-            label: 'Update',
+            label: tr('Update', ru: 'Обновить', zh: '更新'),
             busy: app.updatingGeo,
             onTap: app.updateGeoFiles,
           ),
         ),
       ],
       _Row(
-        'Log level',
+        tr('Log level', ru: 'Уровень логов', zh: '日志级别'),
         PopupSelect<CoreLogLevel>(
           values: CoreLogLevel.values,
           selected: s.logLevel,
@@ -569,54 +732,79 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     ]),
-    _Section('APP', [
+    _Section(tr('APP', ru: 'ПРИЛОЖЕНИЕ', zh: '应用'), [
       if (app.supportsDynamicColor)
         _Row(
-          'Material dynamic color',
-          description:
-              'Adapt app colors to your Android wallpaper (off keeps default cyan)',
+          tr('Material dynamic color', ru: 'Динамические цвета Material', zh: 'Material 动态配色'),
+          description: tr(
+            'Adapt app colors to your Android wallpaper (off keeps default cyan)',
+            ru: 'Подстраивать цвета под обои Android (если выкл — стандартный бирюзовый)',
+            zh: '根据 Android 壁纸调整主题颜色（关闭则保持默认青色）',
+          ),
           AppSwitch(
-            label: 'Material dynamic color',
+            label: tr('Material dynamic color', ru: 'Динамические цвета Material', zh: 'Material 动态配色'),
             value: s.dynamicColor,
             onChanged: (v) => s.update((s) => s.dynamicColor = v),
           ),
         ),
       if (!_isMobile)
         _Row(
-          'Rentgen version',
+          tr('Rentgen version', ru: 'Версия Rentgen', zh: 'Rentgen 版本'),
           description: app.availableUpdate != null
-              ? 'Installed v${AppUpdater.currentVersion} · ${app.availableUpdate!.tag} available'
-              : 'Installed v${AppUpdater.currentVersion}',
+              ? tr(
+                  'Installed v${AppUpdater.currentVersion} · ${app.availableUpdate!.tag} available',
+                  ru: 'Установлено v${AppUpdater.currentVersion} · доступна ${app.availableUpdate!.tag}',
+                  zh: '已安装 v${AppUpdater.currentVersion} · 可更新至 ${app.availableUpdate!.tag}',
+                )
+              : tr(
+                  'Installed v${AppUpdater.currentVersion}',
+                  ru: 'Установлено v${AppUpdater.currentVersion}',
+                  zh: '已安装 v${AppUpdater.currentVersion}',
+                ),
           SmallButton(
             label: app.availableUpdate != null
-                ? 'Open ${app.availableUpdate!.tag}'
-                : (app.checkingAppUpdate ? 'Checking…' : 'Check for updates'),
+                ? tr(
+                    'Open ${app.availableUpdate!.tag}',
+                    ru: 'Открыть ${app.availableUpdate!.tag}',
+                    zh: '打开 ${app.availableUpdate!.tag}',
+                  )
+                : (app.checkingAppUpdate
+                      ? tr('Checking…', ru: 'Проверка…', zh: '检查中…')
+                      : tr('Check for updates', ru: 'Проверить обновления', zh: '检查更新')),
             busy: app.checkingAppUpdate,
             onTap: app.checkingAppUpdate ? null : _checkAppUpdate,
           ),
         ),
       if (!_isMobile)
         _Row(
-          'Launch at login',
+          tr('Launch at login', ru: 'Запускать при входе в систему', zh: '开机自启'),
           AppSwitch(
-            label: 'Launch at login',
+            label: tr('Launch at login', ru: 'Запускать при входе в систему', zh: '开机自启'),
             value: s.launchAtLogin,
             onChanged: (v) => s.update((s) => s.launchAtLogin = v),
           ),
         ),
       if (!kIsWeb && Platform.isMacOS)
         _Row(
-          'Show in menu bar',
-          description: 'Quick connect from the menu bar',
+          tr('Show in menu bar', ru: 'Показывать в строке меню', zh: '在菜单栏显示'),
+          description: tr(
+            'Quick connect from the menu bar',
+            ru: 'Быстрое подключение из строки меню',
+            zh: '从菜单栏快速连接',
+          ),
           AppSwitch(
-            label: 'Show in menu bar',
+            label: tr('Show in menu bar', ru: 'Показывать в строке меню', zh: '在菜单栏显示'),
             value: s.showInMenuBar,
             onChanged: (v) => s.update((s) => s.showInMenuBar = v),
           ),
         ),
       _Row(
-        'Default server sort',
-        description: 'Initial order in Servers and Home picker',
+        tr('Default server sort', ru: 'Сортировка серверов по умолчанию', zh: '默认服务器排序'),
+        description: tr(
+          'Initial order in Servers and Home picker',
+          ru: 'Порядок списка на вкладке «Серверы» и на «Главной»',
+          zh: '服务器列表和主页选择器的初始排序',
+        ),
         PopupSelect<ServerSort>(
           values: ServerSort.values,
           selected: s.defaultServerSort,
@@ -625,19 +813,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _Row(
-        'Language',
-        PopupSelect<String>(
-          values: const ['English'],
+        tr('Language', ru: 'Язык', zh: '语言'),
+        PopupSelect<AppLanguage>(
+          values: AppLanguage.values,
           selected: s.language,
-          label: (l) => l,
+          label: (l) => l.nativeName,
           onChanged: (l) => s.update((s) => s.language = l),
         ),
       ),
     ]),
-    _Section('SUBSCRIPTIONS', [
+    _Section(tr('SUBSCRIPTIONS', ru: 'ПОДПИСКИ', zh: '订阅'), [
       _Row(
-        'Device ID (X-Hwid)',
-        description: 'Used by the Happ header preset. Leave empty to generate.',
+        tr('Device ID (X-Hwid)', ru: 'ID устройства (X-Hwid)', zh: '设备 ID (X-Hwid)'),
+        description: tr(
+          'Used by the Happ header preset. Leave empty to generate.',
+          ru: 'Используется пресетом заголовков Happ. Оставьте пустым для автогенерации.',
+          zh: '用于 Happ 请求头预设，留空则自动生成。',
+        ),
         AppTextField(
           value: s.deviceId,
           width: 170,
@@ -671,9 +863,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             PageToolbar(
-              title: 'Settings',
+              title: tr('Settings', ru: 'Настройки', zh: '设置'),
               search: SearchField(
-                hint: 'Search settings',
+                hint: tr(
+                  'Search settings',
+                  ru: 'Поиск настроек',
+                  zh: '搜索设置',
+                ),
                 onChanged: (v) => setState(() => _query = v),
               ),
             ),
@@ -681,7 +877,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: sections.isEmpty
                   ? Center(
                       child: Text(
-                        'No settings match',
+                        tr(
+                          'No settings match',
+                          ru: 'Настройки не найдены',
+                          zh: '没有匹配的设置',
+                        ),
                         style: TextStyle(fontSize: 13, color: AppColors.label),
                       ),
                     )

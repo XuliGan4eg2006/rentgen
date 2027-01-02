@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../models/server.dart';
 import '../../state/app_controller.dart';
 import '../../theme/tokens.dart';
@@ -91,7 +92,11 @@ class ServerTable extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 40),
                 child: Center(
                   child: Text(
-                    'No servers match',
+                    tr(
+                      'No servers match',
+                      ru: 'Ничего не найдено',
+                      zh: '没有匹配的服务器',
+                    ),
                     style: TextStyle(fontSize: 13, color: AppColors.label),
                   ),
                 ),
@@ -118,37 +123,41 @@ class ServerTable extends StatelessWidget {
                   menu: [
                     AppMenuItem(
                       label: rows[i].id == app.selected?.id && app.isConnected
-                          ? 'Connected'
-                          : 'Connect',
+                          ? tr('Connected', ru: 'Подключено', zh: '已连接')
+                          : tr('Connect', ru: 'Подключиться', zh: '连接'),
                       icon: AppIcons.power,
                       onTap: rows[i].id == app.selected?.id && app.isConnected
                           ? null
                           : () => onActivate(rows[i]),
                     ),
                     AppMenuItem(
-                      label: 'Test latency',
+                      label: tr(
+                        'Test latency',
+                        ru: 'Проверить задержку',
+                        zh: '测试延迟',
+                      ),
                       icon: AppIcons.bolt,
                       onTap: app.testingLatency
                           ? null
                           : () => app.testLatency([rows[i].id]),
                     ),
                     AppMenuItem(
-                      label: 'Copy link',
+                      label: tr('Copy link', ru: 'Копировать ссылку', zh: '复制链接'),
                       icon: AppIcons.copy,
                       onTap: () => onCopyLink(rows[i]),
                     ),
                     AppMenuItem(
-                      label: 'QR code',
+                      label: tr('QR code', ru: 'QR-код', zh: '二维码'),
                       icon: AppIcons.qr,
                       onTap: () => onShowQr(rows[i]),
                     ),
                     AppMenuItem(
-                      label: 'Edit config',
+                      label: tr('Edit config', ru: 'Редактировать', zh: '编辑配置'),
                       icon: AppIcons.edit,
                       onTap: () => onEdit(rows[i]),
                     ),
                     AppMenuItem(
-                      label: 'Delete',
+                      label: tr('Delete', ru: 'Удалить', zh: '删除'),
                       icon: AppIcons.trash,
                       destructive: true,
                       onTap: () => onDelete(rows[i]),
@@ -172,12 +181,12 @@ class ServerTable extends StatelessWidget {
                   height: 32,
                   cells: [
                     const SizedBox(),
-                    header('NAME'),
-                    header('PROTOCOL'),
-                    header('TRANSPORT'),
-                    header('SECURITY'),
-                    header('ADDRESS'),
-                    header('PING', right: true),
+                    header(tr('NAME', ru: 'ИМЯ', zh: '名称')),
+                    header(tr('PROTOCOL', ru: 'ПРОТОКОЛ', zh: '协议')),
+                    header(tr('TRANSPORT', ru: 'ТРАНСПОРТ', zh: '传输')),
+                    header(tr('SECURITY', ru: 'ЗАЩИТА', zh: '安全')),
+                    header(tr('ADDRESS', ru: 'АДРЕС', zh: '地址')),
+                    header(tr('PING', ru: 'ПИНГ', zh: '延迟'), right: true),
                     const SizedBox(),
                   ],
                 ),
@@ -279,7 +288,13 @@ class _ServerRowState extends State<_ServerRow> {
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
         _RowIconButton(
-          tooltip: s.favorite ? 'Remove from favorites' : 'Add to favorites',
+          tooltip: s.favorite
+              ? tr(
+                  'Remove from favorites',
+                  ru: 'Убрать из избранного',
+                  zh: '取消收藏',
+                )
+              : tr('Add to favorites', ru: 'В избранное', zh: '添加到收藏'),
           onTap: widget.onStar,
           child: AppIcon(
             AppIcons.star,

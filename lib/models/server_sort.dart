@@ -1,12 +1,28 @@
+import '../l10n/app_strings.dart';
 import 'server.dart';
 
 enum ServerSort {
-  original('Original order'),
-  fastest('Latency: fastest first'),
-  slowest('Latency: slowest first');
+  original,
+  fastest,
+  slowest;
 
-  const ServerSort(this.label);
-  final String label;
+  String get label => switch (this) {
+    ServerSort.original => tr(
+      'Original order',
+      ru: 'Исходный порядок',
+      zh: '原始顺序',
+    ),
+    ServerSort.fastest => tr(
+      'Latency: fastest first',
+      ru: 'Задержка: сначала быстрые',
+      zh: '延迟：从低到高',
+    ),
+    ServerSort.slowest => tr(
+      'Latency: slowest first',
+      ru: 'Задержка: сначала медленные',
+      zh: '延迟：从高到低',
+    ),
+  };
 
   /// Stable sorting keeps equal/unknown results in their original order.
   List<Server> apply(Iterable<Server> servers) {

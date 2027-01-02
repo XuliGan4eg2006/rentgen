@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/paths.dart';
+import 'l10n/app_strings.dart';
 import 'state/app_controller.dart';
 import 'theme/tokens.dart';
 import 'ui/shell/app_shell.dart';
@@ -26,6 +27,7 @@ class RentgenApp extends StatelessWidget {
       listenable: Listenable.merge([app.settings, app]),
       builder: (context, _) {
         AppColors.applyDynamic(app.settings.dynamicColor);
+        L10n.setLanguage(app.settings.language);
         return MaterialApp(
           title: 'Rentgen',
           debugShowCheckedModeBanner: false,

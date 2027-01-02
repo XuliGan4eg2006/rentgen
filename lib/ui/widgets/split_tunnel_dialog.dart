@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/android_core.dart';
+import '../../l10n/app_strings.dart';
 import '../../state/app_controller.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
@@ -94,13 +95,33 @@ class _SplitTunnelDialogState extends State<_SplitTunnelDialog> {
   String _summary() {
     final n = _selected.length;
     return switch (_mode) {
-      SplitTunnelMode.all => 'All apps routed through VPN',
+      SplitTunnelMode.all => tr(
+        'All apps routed through VPN',
+        ru: 'Все приложения идут через VPN',
+        zh: '所有应用均通过 VPN 路由',
+      ),
       SplitTunnelMode.bypass => n == 0
-          ? 'Select apps to bypass the VPN'
-          : '$n app${n == 1 ? '' : 's'} bypassed (direct)',
+          ? tr(
+              'Select apps to bypass the VPN',
+              ru: 'Выберите приложения для работы в обход VPN',
+              zh: '选择要绕过 VPN 的应用',
+            )
+          : tr(
+              '${L10n.appCount(n)} bypassed (direct)',
+              ru: 'В обход VPN (напрямую): ${L10n.appCount(n)}',
+              zh: '已绕过 ${L10n.appCount(n)}（直连）',
+            ),
       SplitTunnelMode.only => n == 0
-          ? 'Select apps to route through the VPN'
-          : 'Only $n app${n == 1 ? '' : 's'} routed through VPN',
+          ? tr(
+              'Select apps to route through the VPN',
+              ru: 'Выберите приложения для работы через VPN',
+              zh: '选择要通过 VPN 路由的应用',
+            )
+          : tr(
+              'Only ${L10n.appCount(n)} routed through VPN',
+              ru: 'Через VPN только: ${L10n.appCount(n)}',
+              zh: '仅 ${L10n.appCount(n)} 通过 VPN 路由',
+            ),
     };
   }
 
@@ -137,10 +158,14 @@ class _SplitTunnelDialogState extends State<_SplitTunnelDialog> {
               children: [
                 Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Per-app split tunneling',
-                        style: TextStyle(
+                        tr(
+                          'Per-app split tunneling',
+                          ru: 'Раздельное туннелирование приложений',
+                          zh: '分应用代理',
+                        ),
+                        style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w600,
                         ),
@@ -179,7 +204,11 @@ class _SplitTunnelDialogState extends State<_SplitTunnelDialog> {
                   style: TextStyle(fontSize: 13, color: AppColors.onSurface),
                   decoration: InputDecoration(
                     isDense: true,
-                    hintText: 'Search apps or package name…',
+                    hintText: tr(
+                      'Search apps or package name…',
+                      ru: 'Поиск приложений или пакета…',
+                      zh: '搜索应用或包名…',
+                    ),
                     hintStyle: TextStyle(
                       fontSize: 13,
                       color: AppColors.sectionLabel,
@@ -223,19 +252,20 @@ class _SplitTunnelDialogState extends State<_SplitTunnelDialog> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     _FilterChip(
-                      label: 'System apps',
+                      label: tr('System apps', ru: 'Системные', zh: '系统应用'),
                       active: _showSystem,
                       onTap: () => setState(() => _showSystem = !_showSystem),
                     ),
                     _FilterChip(
-                      label: 'Selected (${_selected.length})',
+                      label:
+                          '${tr('Selected', ru: 'Выбранные', zh: '已选')} (${_selected.length})',
                       active: _selectedOnly,
                       onTap: () =>
                           setState(() => _selectedOnly = !_selectedOnly),
                     ),
                     if (_selected.isNotEmpty)
                       _FilterChip(
-                        label: 'Clear',
+                        label: tr('Clear', ru: 'Очистить', zh: '清除'),
                         active: false,
                         onTap: () => setState(() => _selected.clear()),
                       ),
@@ -264,7 +294,11 @@ class _SplitTunnelDialogState extends State<_SplitTunnelDialog> {
                         : visible.isEmpty
                         ? Center(
                             child: Text(
-                              'No matching apps',
+                              tr(
+                                'No matching apps',
+                                ru: 'Приложения не найдены',
+                                zh: '没有匹配的应用',
+                              ),
                               style: TextStyle(
                                 fontSize: 13,
                                 color: AppColors.label,
@@ -292,7 +326,7 @@ class _SplitTunnelDialogState extends State<_SplitTunnelDialog> {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     SmallButton(
-                      label: 'Cancel',
+                      label: tr('Cancel', ru: 'Отмена', zh: '取消'),
                       onTap: () => Navigator.of(context).pop(),
                     ),
                     const SizedBox(width: 8),
@@ -309,7 +343,7 @@ class _SplitTunnelDialogState extends State<_SplitTunnelDialog> {
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
-                          'Save',
+                          tr('Save', ru: 'Сохранить', zh: '保存'),
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,

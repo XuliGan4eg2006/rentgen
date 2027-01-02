@@ -8,6 +8,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/http.dart';
 import '../../core/subscription_headers.dart';
+import '../../l10n/app_strings.dart';
 import '../../models/server.dart';
 import '../../state/app_controller.dart';
 import '../../theme/tokens.dart';
@@ -97,7 +98,7 @@ Future<bool> confirmDialog(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 SmallButton(
-                  label: 'Cancel',
+                  label: tr('Cancel', ru: 'Отмена', zh: '取消'),
                   onTap: () => Navigator.pop(context, false),
                 ),
                 const SizedBox(width: 8),
@@ -206,10 +207,13 @@ Future<void> showQrDialog(BuildContext context, Server server) {
               width: double.infinity,
               child: IconLabelButton(
                 icon: AppIcons.copy,
-                label: 'Copy link',
+                label: tr('Copy link', ru: 'Копировать ссылку', zh: '复制链接'),
                 onTap: () {
                   Clipboard.setData(ClipboardData(text: link));
-                  showToast(context, 'Link copied');
+                  showToast(
+                    context,
+                    tr('Link copied', ru: 'Ссылка скопирована', zh: '链接已复制'),
+                  );
                 },
               ),
             ),
@@ -378,20 +382,35 @@ class _HeadersEditor extends StatelessWidget {
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Padding(
-              padding: EdgeInsets.only(right: 4),
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
               child: Text(
-                'Request headers',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                tr('Request headers', ru: 'Заголовки запроса', zh: '请求头'),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
             SmallButton(
-              label: shown ? 'Hide' : (lines > 0 ? 'Show · $lines set' : 'Show'),
+              label: shown
+                  ? tr('Hide', ru: 'Скрыть', zh: '隐藏')
+                  : (lines > 0
+                        ? tr(
+                            'Show · $lines set',
+                            ru: 'Показать · $lines',
+                            zh: '显示 · 已设 $lines 项',
+                          )
+                        : tr('Show', ru: 'Показать', zh: '显示')),
               onTap: onToggle,
             ),
             if (shown)
               SmallButton(
-                label: 'Use Happ headers',
+                label: tr(
+                  'Use Happ headers',
+                  ru: 'Заголовки Happ',
+                  zh: '使用 Happ 请求头',
+                ),
                 onTap: () => controller.text = formatHeaderLines(happRequestHeaders(app.deviceId)),
               ),
           ],
@@ -495,12 +514,27 @@ class _AddSubscriptionState extends State<_AddSubscription> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _dialogHeader(context, 'Add subscription',
-              subtitle: 'Share-link lists (plain or base64) and Xray JSON subscriptions are supported.'),
+          _dialogHeader(
+            context,
+            tr('Add subscription', ru: 'Добавить подписку', zh: '添加订阅'),
+            subtitle: tr(
+              'Share-link lists (plain or base64) and Xray JSON subscriptions are supported.',
+              ru: 'Поддерживаются списки ссылок (plain/base64) и подписки в формате JSON Xray.',
+              zh: '支持分享链接列表（明文或 Base64）及 Xray JSON 订阅。',
+            ),
+          ),
           const SizedBox(height: 16),
           _Field(controller: _url, hint: 'https://…', mono: true, autofocus: true, onSubmitted: _submit),
           const SizedBox(height: 10),
-          _Field(controller: _name, hint: 'Name (optional — taken from the subscription)', onSubmitted: _submit),
+          _Field(
+            controller: _name,
+            hint: tr(
+              'Name (optional — taken from the subscription)',
+              ru: 'Название (необязательно — берётся из подписки)',
+              zh: '名称（可选 — 默认取自订阅信息）',
+            ),
+            onSubmitted: _submit,
+          ),
           const SizedBox(height: 14),
           _HeadersEditor(
             controller: _headers,
@@ -513,9 +547,18 @@ class _AddSubscriptionState extends State<_AddSubscription> {
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              SmallButton(label: 'Cancel', onTap: () => Navigator.pop(context)),
+              SmallButton(
+                label: tr('Cancel', ru: 'Отмена', zh: '取消'),
+                onTap: () => Navigator.pop(context),
+              ),
               const SizedBox(width: 8),
-              _PrimaryAction(label: _busy ? 'Loading…' : 'Add', busy: _busy, onTap: _submit),
+              _PrimaryAction(
+                label: _busy
+                    ? tr('Loading…', ru: 'Загрузка…', zh: '加载中…')
+                    : tr('Add', ru: 'Добавить', zh: '添加'),
+                busy: _busy,
+                onTap: _submit,
+              ),
             ],
           ),
         ],
@@ -590,10 +633,22 @@ class _EditSubscriptionState extends State<_EditSubscription> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _dialogHeader(context, 'Edit subscription',
-              subtitle: 'Headers are sent each time the subscription is fetched.'),
+          _dialogHeader(
+            context,
+            tr('Edit subscription', ru: 'Изменить подписку', zh: '编辑订阅'),
+            subtitle: tr(
+              'Headers are sent each time the subscription is fetched.',
+              ru: 'Заголовки отправляются при каждом обновлении подписки.',
+              zh: '每次拉取订阅时都会发送这些请求头。',
+            ),
+          ),
           const SizedBox(height: 16),
-          _Field(controller: _name, hint: 'Name', autofocus: true, onSubmitted: _save),
+          _Field(
+            controller: _name,
+            hint: tr('Name', ru: 'Название', zh: '名称'),
+            autofocus: true,
+            onSubmitted: _save,
+          ),
           const SizedBox(height: 10),
           _Field(controller: _url, hint: 'https://…', mono: true, onSubmitted: _save),
           const SizedBox(height: 14),
@@ -608,9 +663,15 @@ class _EditSubscriptionState extends State<_EditSubscription> {
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              SmallButton(label: 'Cancel', onTap: () => Navigator.pop(context)),
+              SmallButton(
+                label: tr('Cancel', ru: 'Отмена', zh: '取消'),
+                onTap: () => Navigator.pop(context),
+              ),
               const SizedBox(width: 8),
-              _PrimaryAction(label: 'Save', onTap: _save),
+              _PrimaryAction(
+                label: tr('Save', ru: 'Сохранить', zh: '保存'),
+                onTap: _save,
+              ),
             ],
           ),
         ],
@@ -664,8 +725,15 @@ class _PasteServersState extends State<_PasteServers> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _dialogHeader(context, 'Add servers',
-              subtitle: 'Paste share links (one per line) or an Xray JSON config.'),
+          _dialogHeader(
+            context,
+            tr('Add servers', ru: 'Добавить серверы', zh: '添加服务器'),
+            subtitle: tr(
+              'Paste share links (one per line) or an Xray JSON config.',
+              ru: 'Вставьте ссылки (по одной на строку) или JSON-конфиг Xray.',
+              zh: '粘贴分享链接（每行一条）或 Xray JSON 配置。',
+            ),
+          ),
           const SizedBox(height: 16),
           _Field(controller: _text, hint: 'vless://…', mono: true, maxLines: 12, autofocus: true),
           _errorText(_error),
@@ -673,9 +741,15 @@ class _PasteServersState extends State<_PasteServers> {
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              SmallButton(label: 'Cancel', onTap: () => Navigator.pop(context)),
+              SmallButton(
+                label: tr('Cancel', ru: 'Отмена', zh: '取消'),
+                onTap: () => Navigator.pop(context),
+              ),
               const SizedBox(width: 8),
-              _PrimaryAction(label: 'Import', onTap: _submit),
+              _PrimaryAction(
+                label: tr('Import', ru: 'Импорт', zh: '导入'),
+                onTap: _submit,
+              ),
             ],
           ),
         ],
@@ -756,9 +830,16 @@ class _ConfigEditorState extends State<_ConfigEditor> {
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              SmallButton(label: 'Cancel', onTap: () => Navigator.pop(context)),
+              SmallButton(
+                label: tr('Cancel', ru: 'Отмена', zh: '取消'),
+                onTap: () => Navigator.pop(context),
+              ),
               const SizedBox(width: 8),
-              _PrimaryAction(label: 'Save', busy: _busy, onTap: _save),
+              _PrimaryAction(
+                label: tr('Save', ru: 'Сохранить', zh: '保存'),
+                busy: _busy,
+                onTap: _save,
+              ),
             ],
           ),
         ],

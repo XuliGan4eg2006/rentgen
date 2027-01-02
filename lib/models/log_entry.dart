@@ -1,3 +1,5 @@
+import '../l10n/app_strings.dart';
+
 enum LogLevel {
   debug('DEBUG'),
   info('INFO'),
@@ -9,12 +11,15 @@ enum LogLevel {
 }
 
 enum LogSource {
-  core('Core'),
-  access('Access'),
-  dns('DNS');
+  core,
+  access,
+  dns;
 
-  const LogSource(this.label);
-  final String label;
+  String get label => switch (this) {
+    LogSource.core => tr('Core', ru: 'Ядро', zh: '核心'),
+    LogSource.access => tr('Access', ru: 'Доступ', zh: '访问'),
+    LogSource.dns => 'DNS',
+  };
 }
 
 class LogEntry {
@@ -41,5 +46,5 @@ class LogEntry {
 
   @override
   String toString() =>
-      '$timeLabel ${level.tag.padRight(7)} [${source.label.toLowerCase()}] ${module.padRight(10)} $message';
+      '$timeLabel ${level.tag.padRight(7)} [${source.name}] ${module.padRight(10)} $message';
 }
