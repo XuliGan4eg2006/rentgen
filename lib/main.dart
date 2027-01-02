@@ -21,6 +21,12 @@ class RentgenApp extends StatelessWidget {
   const RentgenApp({super.key, required this.app});
   final AppController app;
 
+  static const supportedLocales = [
+    Locale('en'),
+    Locale('ru'),
+    Locale('zh'),
+  ];
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -31,6 +37,9 @@ class RentgenApp extends StatelessWidget {
         return MaterialApp(
           title: 'Rentgen',
           debugShowCheckedModeBanner: false,
+          locale: Locale(app.settings.language.code),
+          supportedLocales: supportedLocales,
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           theme: buildTheme(),
           themeMode: ThemeMode.dark,
           home: AppShell(app: app),

@@ -121,6 +121,7 @@ class AndroidXrayCore implements ProxyCore {
     String message, [
     LogSource source = LogSource.core,
   ]) {
+    if (_logs.isClosed) return;
     _logs.add(
       LogEntry(
         time: DateTime.now(),
@@ -352,14 +353,14 @@ class AndroidXrayCore implements ProxyCore {
         _metricsClient?.close(force: true);
         _metricsClient = null;
         _resetActivity();
-        _activity.add(CoreActivity.idle);
+        if (!_activity.isClosed) _activity.add(CoreActivity.idle);
         if (!_stopping) {
           if (err != null && err.isNotEmpty) {
             _emitLog(LogLevel.error, 'vpn', err);
           } else {
             _emitLog(LogLevel.info, 'vpn', 'Android VPN disconnected');
           }
-          _crashes.add(err == null ? 0 : 1);
+          if (!_crashes.isClosed) _crashes.add(err == null ? 0 : 1);
         }
         return;
       }
@@ -411,7 +412,7 @@ class AndroidXrayCore implements ProxyCore {
       }
       if (_lastUp != null && _lastAt != null) {
         final dt = now.difference(_lastAt!).inMilliseconds / 1000;
-        if (dt > 0) {
+        if (dt > 0 && !_traffic.isClosed) {
           _traffic.add(
             TrafficSample(
               ((down - _lastDown!).clamp(0, 1 << 62)) / dt,
@@ -562,7 +563,7 @@ class AndroidXrayCore implements ProxyCore {
         );
       }
     }
-    _activity.add(snapshot);
+    if (!_activity.isClosed) _activity.add(snapshot);
   }
 
   static final _lineRe = RegExp(
@@ -846,7 +847,20 @@ class AndroidXrayCore implements ProxyCore {
       _emitLog(LogLevel.info, 'vpn', '$platformLabel VPN stopped');
     }
     _resetActivity();
-    _activity.add(CoreActivity.idle);
+    if (!_activity.isClosed) _activity.add(CoreActivity.idle);
+  }
+
+  @override
+  void dispose() {
+    _stopping = true;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _metricsClient?.close(force: true);
+    _metricsClient = null;
+    if (!_traffic.isClosed) _traffic.close();
+    if (!_activity.isClosed) _activity.close();
+    if (!_logs.isClosed) _logs.close();
+    if (!_crashes.isClosed) _crashes.close();
   }
 
   /// Active metrics port when attached.

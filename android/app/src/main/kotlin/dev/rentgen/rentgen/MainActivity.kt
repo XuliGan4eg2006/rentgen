@@ -64,6 +64,14 @@ class MainActivity : FlutterActivity() {
         enableHighRefreshRate()
     }
 
+    override fun onDestroy() {
+        pendingStartResult?.error("DESTROYED", "Activity destroyed before VPN start completed", null)
+        pendingStartResult = null
+        pendingStartConfig = null
+        executor.shutdown()
+        super.onDestroy()
+    }
+
     private fun enableHighRefreshRate() {
         try {
             val activeDisplay: Display? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

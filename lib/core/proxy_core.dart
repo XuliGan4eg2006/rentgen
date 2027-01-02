@@ -54,6 +54,9 @@ abstract interface class ProxyCore {
   /// Pins [balancerTag] to [targetTag] via Xray's `RoutingService`, or resets
   /// to automatic selection when [targetTag] is null.
   Future<void> overrideBalancer(String balancerTag, String? targetTag);
+
+  /// Releases timers, HTTP clients, and stream controllers.
+  void dispose();
 }
 
 /// Runs the real `xray` binary as a child process.
@@ -120,6 +123,7 @@ class XrayCore implements ProxyCore {
     String message, [
     LogSource source = LogSource.core,
   ]) {
+    if (_logs.isClosed) return;
     _logs.add(
       LogEntry(
         time: DateTime.now(),
@@ -247,14 +251,14 @@ class XrayCore implements ProxyCore {
           _metricsClient = null;
           _apiPort = null;
           _resetActivity();
-          _activity.add(CoreActivity.idle);
+          if (!_activity.isClosed) _activity.add(CoreActivity.idle);
           if (!_stopping) {
             _emit(
               LogLevel.error,
               'core',
               'Xray-core exited unexpectedly (code $code)',
             );
-            _crashes.add(code);
+            if (!_crashes.isClosed) _crashes.add(code);
           }
         }
         File(paths.pidFile).delete().ignore();
@@ -377,7 +381,7 @@ class XrayCore implements ProxyCore {
       }
       if (_lastUp != null && _lastAt != null) {
         final dt = now.difference(_lastAt!).inMilliseconds / 1000;
-        if (dt > 0) {
+        if (dt > 0 && !_traffic.isClosed) {
           _traffic.add(
             TrafficSample(
               ((down - _lastDown!).clamp(0, 1 << 62)) / dt,
@@ -650,7 +654,7 @@ class XrayCore implements ProxyCore {
       }
     }
 
-    _activity.add(snapshot);
+    if (!_activity.isClosed) _activity.add(snapshot);
   }
 
   /// Resolves a complete [CoreActivity] snapshot from raw telemetry inputs.
@@ -1029,7 +1033,21 @@ class XrayCore implements ProxyCore {
     }
     _process = null;
     _resetActivity();
-    _activity.add(CoreActivity.idle);
+    if (!_activity.isClosed) _activity.add(CoreActivity.idle);
     _emit(LogLevel.info, 'core', 'Xray-core stopped (PID ${p.pid})');
+  }
+
+  @override
+  void dispose() {
+    _stopping = true;
+    _statsTimer?.cancel();
+    _balancerTimer?.cancel();
+    _activityDebounce?.cancel();
+    _metricsClient?.close(force: true);
+    _metricsClient = null;
+    if (!_traffic.isClosed) _traffic.close();
+    if (!_activity.isClosed) _activity.close();
+    if (!_logs.isClosed) _logs.close();
+    if (!_crashes.isClosed) _crashes.close();
   }
 }

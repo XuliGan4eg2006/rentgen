@@ -7,6 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -147,6 +150,57 @@ class RentgenVpnService : VpnService() {
     }
 
     private var tunInterface: ParcelFileDescriptor? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    private fun registerUnderlyingNetworkCallback() {
+        unregisterUnderlyingNetworkCallback()
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                updateUnderlyingNetwork(cm, network)
+            }
+
+            override fun onCapabilitiesChanged(
+                network: Network,
+                networkCapabilities: NetworkCapabilities,
+            ) {
+                updateUnderlyingNetwork(cm, network)
+            }
+
+            override fun onLost(network: Network) {
+                updateUnderlyingNetwork(cm, null)
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+            updateUnderlyingNetwork(cm, cm.activeNetwork)
+        } catch (_: Exception) {
+            // Fall back to system default underlying network if callback fails.
+        }
+    }
+
+    private fun updateUnderlyingNetwork(cm: ConnectivityManager, preferred: Network?) {
+        try {
+            val candidate = preferred ?: cm.activeNetwork
+            val caps = candidate?.let { cm.getNetworkCapabilities(it) }
+            val isPhysical = candidate != null &&
+                caps != null &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            setUnderlyingNetworks(if (isPhysical) arrayOf(candidate) else null)
+        } catch (_: Exception) {
+            // Best-effort; service may be tearing down.
+        }
+    }
+
+    private fun unregisterUnderlyingNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        try {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -202,6 +256,7 @@ class RentgenVpnService : VpnService() {
             val pfd = builder.establish()
                 ?: throw IllegalStateException("Android did not grant VPN interface")
             tunInterface = pfd
+            registerUnderlyingNetworkCallback()
 
             val controller = DialerController { fd -> protect(fd.toInt()) }
             LibXray.registerDialerController(controller)
@@ -291,6 +346,7 @@ class RentgenVpnService : VpnService() {
     }
 
     private fun stopCoreOnly() {
+        unregisterUnderlyingNetworkCallback()
         try {
             invokeLibXray("stopXray")
         } catch (_: Exception) {

@@ -341,6 +341,57 @@ Map<String, dynamic> buildTunConfig(
       }
     }
   }
+
+  // Per Xray-core TUN + DNS/FakeDNS documentation, route port-53 DNS packets
+  // entering `tun` to a `dns` outbound (`dns-out`) so Xray's built-in DNS and
+  // FakeDNS engine handles resolution and split-DNS rules instead of forwarding
+  // raw UDP:53 packets directly.
+  if (c['dns'] is Map) {
+    final outbounds = ((c['outbounds'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) => m.cast<String, dynamic>())
+        .toList();
+    String? dnsOutTag;
+    for (final ob in outbounds) {
+      if (ob['protocol']?.toString() == 'dns') {
+        dnsOutTag = ob['tag']?.toString();
+        break;
+      }
+    }
+    if (dnsOutTag == null || dnsOutTag.isEmpty) {
+      dnsOutTag = 'dns-out';
+      outbounds.add({
+        'tag': dnsOutTag,
+        'protocol': 'dns',
+        'settings': {'nonIPQuery': 'skip'},
+      });
+      c['outbounds'] = outbounds;
+    }
+
+    final routingMap =
+        (c['routing'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+    final rules = ((routingMap['rules'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) => m.cast<String, dynamic>())
+        .toList();
+    final hasTunDnsRule = rules.any((r) {
+      final tags = r['inboundTag'];
+      final port = r['port']?.toString();
+      return tags is List &&
+          tags.map((t) => t.toString()).contains('tun') &&
+          port == '53';
+    });
+    if (!hasTunDnsRule) {
+      rules.insert(0, {
+        'type': 'field',
+        'inboundTag': ['tun'],
+        'port': 53,
+        'outboundTag': dnsOutTag,
+      });
+      routingMap['rules'] = rules;
+      c['routing'] = routingMap;
+    }
+  }
   return c;
 }
 

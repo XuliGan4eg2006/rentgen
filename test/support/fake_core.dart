@@ -81,7 +81,15 @@ class FakeCore implements ProxyCore {
   /// Simulates an unexpected process exit with [code].
   void emitCrash(int code) {
     _running = false;
-    _activity.add(CoreActivity.idle);
-    _crashes.add(code);
+    if (!_activity.isClosed) _activity.add(CoreActivity.idle);
+    if (!_crashes.isClosed) _crashes.add(code);
+  }
+
+  @override
+  void dispose() {
+    if (!_traffic.isClosed) _traffic.close();
+    if (!_activity.isClosed) _activity.close();
+    if (!_logs.isClosed) _logs.close();
+    if (!_crashes.isClosed) _crashes.close();
   }
 }

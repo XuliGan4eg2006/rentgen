@@ -2093,6 +2093,7 @@ class AppController extends ChangeNotifier {
     settings.removeListener(_onSettingsChanged);
     watchdog.removeListener(notifyListeners);
     watchdog.dispose();
+    _core.dispose();
     logs.dispose();
     settings.dispose();
     trafficNotifier.dispose();
