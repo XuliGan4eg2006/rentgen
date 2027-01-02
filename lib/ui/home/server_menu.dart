@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../models/server_sort.dart';
 import '../../state/app_controller.dart';
 import '../../theme/tokens.dart';
@@ -114,6 +115,13 @@ class _ServerMenuState extends State<ServerMenu>
               .toList();
     final items = widget.sort.apply(matching);
     final selectedId = app.selected?.id;
+    final autoSelected = app.isAutoSelected;
+    final fastest = app.fastestServer;
+    final showAutoRow =
+        fastest != null &&
+        (q.isEmpty ||
+            'auto fastest'.contains(q) ||
+            fastest.name.toLowerCase().contains(q));
     return Glass(
       color: AppColors.surfaceCardStrong,
       borderColor: AppColors.outlineStrong,
@@ -127,7 +135,11 @@ class _ServerMenuState extends State<ServerMenu>
             child: Row(
               children: [
                 SearchField(
-                  hint: 'Search ${app.servers.length} servers',
+                  hint: tr(
+                    'Search ${app.servers.length} servers',
+                    ru: 'Поиск (${app.servers.length})',
+                    zh: '搜索 ${app.servers.length} 个服务器',
+                  ),
                   width: 10000,
                   onChanged: (v) => setState(() => _query = v),
                 ),
@@ -139,7 +151,7 @@ class _ServerMenuState extends State<ServerMenu>
             child: Row(
               children: [
                 Text(
-                  'Sort by',
+                  tr('Sort by', ru: 'Сортировка', zh: '排序方式'),
                   style: TextStyle(fontSize: 12, color: AppColors.label),
                 ),
                 const SizedBox(width: 8),
@@ -154,13 +166,110 @@ class _ServerMenuState extends State<ServerMenu>
               ],
             ),
           ),
+          if (showAutoRow) ...[
+            SizedBox(
+              height: 48,
+              child: Hoverable(
+                key: const Key('server-menu-auto'),
+                onTap: () {
+                  app.selectAuto();
+                  _close();
+                },
+                builder: (context, hover, _) => AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: autoSelected
+                        ? AppColors.primary.withValues(alpha: 0.14)
+                        : hover
+                        ? Colors.white.withValues(alpha: 0.05)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      const AutoAvatar(size: 30),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              tr(
+                                'Auto — Fastest',
+                                ru: 'Авто — Самый быстрый',
+                                zh: '自动 — 最快',
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: autoSelected
+                                    ? AppColors.onPrimaryContainer
+                                    : AppColors.onSurface,
+                              ),
+                            ),
+                            Text(
+                              tr(
+                                'Fastest available · Via ${fastest.shortName}',
+                                ru: 'Самый быстрый · Через ${fastest.shortName}',
+                                zh: '最快可用 · 当前 ${fastest.shortName}',
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: AppColors.label,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      PingChip(
+                        server: fastest,
+                        status: app.pingStatus(fastest.id),
+                      ),
+                      SizedBox(
+                        width: 28,
+                        child: autoSelected
+                            ? Align(
+                                alignment: Alignment.centerRight,
+                                child: AppIcon(
+                                  AppIcons.check,
+                                  size: 16,
+                                  color: AppColors.primary,
+                                ),
+                              )
+                            : null,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              child: Divider(
+                height: 1,
+                thickness: 1,
+                color: AppColors2.rowDivider,
+              ),
+            ),
+          ],
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 400),
+            constraints: const BoxConstraints(maxHeight: 360),
             child: items.isEmpty
                 ? Padding(
                     padding: const EdgeInsets.all(20),
                     child: Text(
-                      'No servers match',
+                      tr(
+                        'No servers match',
+                        ru: 'Ничего не найдено',
+                        zh: '没有匹配的服务器',
+                      ),
                       style: TextStyle(fontSize: 13, color: AppColors.label),
                     ),
                   )
@@ -178,7 +287,7 @@ class _ServerMenuState extends State<ServerMenu>
                           _close();
                         },
                         builder: (context, hover, _) {
-                          final selected = s.id == selectedId;
+                          final selected = !autoSelected && s.id == selectedId;
                           return AnimatedContainer(
                             duration: const Duration(milliseconds: 120),
                             padding: const EdgeInsets.symmetric(horizontal: 10),

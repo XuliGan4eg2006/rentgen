@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/proxy_core.dart';
+import '../../l10n/app_strings.dart';
 import '../../models/core_activity.dart';
 import '../../models/server.dart';
 import '../../models/server_sort.dart';
@@ -182,8 +183,7 @@ class _ActiveProfileCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final count = app.servers.length;
-    final countLabel = '$count ${count == 1 ? 'SERVER' : 'SERVERS'}';
+    final countLabel = L10n.serverCountUpper(app.servers.length);
     return Glass(
       color: AppColors.surfaceCardStrong,
       borderColor: AppColors.outline,
@@ -193,7 +193,7 @@ class _ActiveProfileCard extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           _CardKicker(
-            left: 'ACTIVE PROFILE',
+            left: tr('ACTIVE PROFILE', ru: 'АКТИВНЫЙ ПРОФИЛЬ', zh: '当前配置'),
             right: countLabel,
             rightColor: AppColors2.success,
           ),
@@ -267,10 +267,12 @@ class _TargetsCard extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           _CardKicker(
-            left: 'BALANCER TARGETS',
+            left: tr('BALANCER TARGETS', ru: 'УЗЛЫ БАЛАНСИРОВЩИКА', zh: '负载均衡节点'),
             right: pinnedTarget != null && primaryBalancer != null
-                ? 'RESET AUTO'
-                : (primaryBalancer != null ? 'CLICK TO PIN' : 'INSPECT'),
+                ? tr('RESET AUTO', ru: 'СБРОСИТЬ', zh: '恢复自动')
+                : (primaryBalancer != null
+                      ? tr('CLICK TO PIN', ru: 'ЗАКРЕПИТЬ', zh: '点击固定')
+                      : tr('INSPECT', ru: 'ИНСПЕКТОР', zh: '详情')),
             rightColor: pinnedTarget != null
                 ? AppColors.primary
                 : AppColors.sectionLabel,
@@ -284,8 +286,16 @@ class _TargetsCard extends StatelessWidget {
               child: Center(
                 child: Text(
                   a.probeState == CoreProbeState.probing
-                      ? 'Probing balancer nodes…'
-                      : 'Waiting for observatory…',
+                      ? tr(
+                          'Probing balancer nodes…',
+                          ru: 'Проверка узлов балансировщика…',
+                          zh: '正在探测负载均衡节点…',
+                        )
+                      : tr(
+                          'Waiting for observatory…',
+                          ru: 'Ожидание обсерватории…',
+                          zh: '等待观测数据…',
+                        ),
                   style: TextStyle(fontSize: 12, color: AppColors.label),
                 ),
               ),
@@ -318,15 +328,32 @@ class _TargetsCard extends StatelessWidget {
 
   Widget _buildQuickServersCard(BuildContext context) {
     final selected = app.selected;
+    final auto = app.isAutoSelected;
+    final fastest = app.fastestServer;
     final sorted = app.settings.defaultServerSort.apply(app.servers);
-    final shown = sorted.take(3).toList();
-    if (selected != null && !shown.any((s) => s.id == selected.id)) {
-      if (shown.length == 3) {
-        shown[2] = selected;
+    final maxManual = fastest != null ? 2 : 3;
+    final shown = sorted.take(maxManual).toList();
+    if (!auto &&
+        selected != null &&
+        !shown.any((s) => s.id == selected.id)) {
+      if (shown.length == maxManual && shown.isNotEmpty) {
+        shown[shown.length - 1] = selected;
       } else {
         shown.add(selected);
       }
     }
+
+    String pingText(Server s) => s.pingFailed
+        ? 'err'
+        : s.pingMs != null
+        ? '${s.pingMs} ms'
+        : '—';
+
+    Color pingColor(Server s) => s.pingFailed
+        ? AppColors2.error
+        : s.pingMs != null
+        ? (s.pingMs! < 120 ? AppColors2.success : AppColors2.warning)
+        : AppColors.sectionLabel;
 
     return Glass(
       color: AppColors.surfaceCardStrong,
@@ -337,8 +364,10 @@ class _TargetsCard extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           _CardKicker(
-            left: 'QUICK SERVERS',
-            right: app.isConnected ? 'INSPECT CORE' : 'CLICK TO SWITCH',
+            left: tr('QUICK SERVERS', ru: 'БЫСТРЫЕ СЕРВЕРЫ', zh: '快捷服务器'),
+            right: app.isConnected
+                ? tr('INSPECT CORE', ru: 'ЯДРО XRAY', zh: '查看核心')
+                : tr('CLICK TO SWITCH', ru: 'ВЫБРАТЬ', zh: '点击切换'),
             rightColor: app.isConnected
                 ? AppColors.primary
                 : AppColors.sectionLabel,
@@ -350,25 +379,24 @@ class _TargetsCard extends StatelessWidget {
           Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (fastest != null)
+                _TargetRow(
+                  label:
+                      '${tr('AUTO', ru: 'АВТО', zh: '自动')} · ${fastest.shortName}',
+                  trailing: pingText(fastest),
+                  trailingColor: pingColor(fastest),
+                  selected: auto,
+                  onTap: app.selectAuto,
+                ),
               for (var i = 0; i < shown.length; i++) ...[
-                if (i > 0) const SizedBox(height: 6),
+                if (fastest != null || i > 0) const SizedBox(height: 6),
                 _TargetRow(
                   label: shown[i].countryCode != null
                       ? '${shown[i].countryCode} · ${shown[i].shortName}'
                       : shown[i].shortName,
-                  trailing: shown[i].pingFailed
-                      ? 'err'
-                      : shown[i].pingMs != null
-                      ? '${shown[i].pingMs} ms'
-                      : '—',
-                  trailingColor: shown[i].pingFailed
-                      ? AppColors2.error
-                      : shown[i].pingMs != null
-                      ? (shown[i].pingMs! < 120
-                            ? AppColors2.success
-                            : AppColors2.warning)
-                      : AppColors.sectionLabel,
-                  selected: shown[i].id == selected?.id,
+                  trailing: pingText(shown[i]),
+                  trailingColor: pingColor(shown[i]),
+                  selected: !auto && shown[i].id == selected?.id,
                   onTap: () => app.selectServer(shown[i].id),
                 ),
               ],
@@ -498,19 +526,25 @@ class SpeedsCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          const _CardKicker(
-            left: 'LIVE THROUGHPUT',
-            right: '1S · 60S WINDOW',
+          _CardKicker(
+            left: tr('LIVE THROUGHPUT', ru: 'СКОРОСТЬ ТРАФИКА', zh: '实时流量'),
+            right: tr('1S · 60S WINDOW', ru: '1С · 60С ОКНО', zh: '1秒 · 60秒窗口'),
           ),
           const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
-                child: _RateStat(label: 'Downlink', value: downText),
+                child: _RateStat(
+                  label: tr('Downlink', ru: 'Входящий', zh: '下载'),
+                  value: downText,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: _RateStat(label: 'Uplink', value: upText),
+                child: _RateStat(
+                  label: tr('Uplink', ru: 'Исходящий', zh: '上传'),
+                  value: upText,
+                ),
               ),
             ],
           ),
@@ -705,6 +739,30 @@ class TrafficGraphPainter extends CustomPainter {
       old.color != color;
 }
 
+class AutoAvatar extends StatelessWidget {
+  const AutoAvatar({super.key, this.size = 40});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: AppColors.primary.withValues(alpha: 0.16),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.52)),
+        borderRadius: BorderRadius.circular(AppRadii.avatar * size / 40),
+      ),
+      child: AppIcon(
+        AppIcons.bolt,
+        size: 18 * size / 40,
+        color: AppColors.primary,
+      ),
+    );
+  }
+}
+
 class CountryAvatar extends StatelessWidget {
   const CountryAvatar({super.key, required this.code, this.size = 40});
   final String? code;
@@ -789,6 +847,8 @@ class _ServerPickerState extends State<ServerPicker> {
           _sort = configured;
         }
         final Server s = app.selected!;
+        final auto = app.isAutoSelected;
+        final totalCount = app.servers.length;
         return CompositedTransformTarget(
           link: _link,
           child: OverlayPortal(
@@ -809,10 +869,13 @@ class _ServerPickerState extends State<ServerPicker> {
                 builder: (context, hover, press) {
                   final row = Row(
                     children: [
-                      CountryAvatar(
-                        code: s.countryCode,
-                        size: widget.embedded ? 40 : 48,
-                      ),
+                      if (auto)
+                        AutoAvatar(size: widget.embedded ? 40 : 48)
+                      else
+                        CountryAvatar(
+                          code: s.countryCode,
+                          size: widget.embedded ? 40 : 48,
+                        ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
@@ -820,7 +883,13 @@ class _ServerPickerState extends State<ServerPicker> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              s.shortName,
+                              auto
+                                  ? tr(
+                                      'Auto — Fastest',
+                                      ru: 'Авто — Самый быстрый',
+                                      zh: '自动 — 最快',
+                                    )
+                                  : s.shortName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -829,11 +898,28 @@ class _ServerPickerState extends State<ServerPicker> {
                               ),
                             ),
                             const SizedBox(height: 3),
-                            _MetaLine(s.stack),
+                            _MetaLine(
+                              auto
+                                  ? '${tr('Via', ru: 'Через', zh: '当前')} ${s.shortName} · ${s.stack}'
+                                  : s.stack,
+                            ),
                             const SizedBox(height: 2),
                             _ServerPlace(server: s),
                             const SizedBox(height: 2),
-                            _ServerSource(server: s, name: app.sourceName(s)),
+                            if (auto)
+                              _MetaLine(
+                                tr(
+                                  'Fastest of ${L10n.serverCount(totalCount)}',
+                                  ru: 'Самый быстрый из ${L10n.serverCount(totalCount)}',
+                                  zh: '自动从 ${L10n.serverCount(totalCount)} 中选择最快节点',
+                                ),
+                                icon: AppIcons.bolt,
+                              )
+                            else
+                              _ServerSource(
+                                server: s,
+                                name: app.sourceName(s),
+                              ),
                           ],
                         ),
                       ),
@@ -979,10 +1065,26 @@ class ConnectButton extends StatelessWidget {
         status == ConnectionStatus.connected ||
         status == ConnectionStatus.disconnecting;
     final label = switch (status) {
-      ConnectionStatus.disconnected => 'Connect',
-      ConnectionStatus.connecting => 'Connecting…',
-      ConnectionStatus.connected => 'Disconnect',
-      ConnectionStatus.disconnecting => 'Disconnecting…',
+      ConnectionStatus.disconnected => tr(
+        'Connect',
+        ru: 'Подключиться',
+        zh: '连接',
+      ),
+      ConnectionStatus.connecting => tr(
+        'Connecting…',
+        ru: 'Подключение…',
+        zh: '正在连接…',
+      ),
+      ConnectionStatus.connected => tr(
+        'Disconnect',
+        ru: 'Отключиться',
+        zh: '断开连接',
+      ),
+      ConnectionStatus.disconnecting => tr(
+        'Disconnecting…',
+        ru: 'Отключение…',
+        zh: '正在断开…',
+      ),
     };
     final fg = active ? AppColors.primary : AppColors.onPrimary;
     final radius = compact ? 11.0 : AppRadii.card;

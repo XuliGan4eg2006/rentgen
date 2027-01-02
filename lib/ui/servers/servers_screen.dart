@@ -1,28 +1,24 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../models/server.dart';
 import '../../models/server_sort.dart';
 import '../../state/app_controller.dart';
 import '../../theme/tokens.dart';
 import '../actions.dart';
+import '../home/bottom_row.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/controls.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/glass.dart';
 import '../widgets/toast.dart';
 import '../widgets/toolbar.dart';
 import '../widgets/ping.dart';
 import 'server_details.dart';
 import 'server_table.dart';
 
-String agoLabel(DateTime? t) {
-  if (t == null) return 'never';
-  final d = DateTime.now().difference(t);
-  if (d.inMinutes < 1) return 'just now';
-  if (d.inHours < 1) return '${d.inMinutes} min ago';
-  if (d.inDays < 1) return '${d.inHours} h ago';
-  return '${d.inDays} d ago';
-}
+String agoLabel(DateTime? t) => L10n.ago(t);
 
 class ServersScreen extends StatefulWidget {
   const ServersScreen({super.key, required this.app});
@@ -75,9 +71,9 @@ class _ServersScreenState extends State<ServersScreen> {
 
   String _filterLabel(String f) {
     final name = switch (f) {
-      'all' => 'All',
-      'fav' => 'Favorites',
-      'manual' => 'Manual',
+      'all' => tr('All', ru: 'Все', zh: '全部'),
+      'fav' => tr('Favorites', ru: 'Избранное', zh: '收藏'),
+      'manual' => tr('Manual', ru: 'Вручную', zh: '手动'),
       _ => app.subscriptionById(f)?.name ?? '?',
     };
     return '$name · ${app.servers.where((s) => _inFilter(s, f)).length}';
@@ -86,21 +82,47 @@ class _ServersScreenState extends State<ServersScreen> {
   void copyLink(Server s) {
     final link = s.shareLink;
     if (link == null) {
-      showToast(context, 'This ${s.protocol} config has no share-link form');
+      showToast(
+        context,
+        tr(
+          'This ${s.protocol} config has no share-link form',
+          ru: 'У этого конфига ${s.protocol} нет ссылки для импорта',
+          zh: '此 ${s.protocol} 配置没有分享链接格式',
+        ),
+      );
       return;
     }
     Clipboard.setData(ClipboardData(text: link));
-    showToast(context, 'Link for ${s.shortName} copied');
+    showToast(
+      context,
+      tr(
+        'Link for ${s.shortName} copied',
+        ru: 'Ссылка для ${s.shortName} скопирована',
+        zh: '已复制 ${s.shortName} 的链接',
+      ),
+    );
   }
 
   Future<void> delete(Server s) async {
     final ok = await confirmDialog(
       context,
-      title: 'Delete ${s.shortName}?',
+      title: tr(
+        'Delete ${s.shortName}?',
+        ru: 'Удалить ${s.shortName}?',
+        zh: '删除 ${s.shortName}？',
+      ),
       message: s.subscriptionId == null
-          ? 'This server will be removed permanently.'
-          : 'It will come back the next time ${app.sourceName(s)} is updated.',
-      confirmLabel: 'Delete',
+          ? tr(
+              'This server will be removed permanently.',
+              ru: 'Этот сервер будет удалён навсегда.',
+              zh: '此服务器将被永久删除。',
+            )
+          : tr(
+              'It will come back the next time ${app.sourceName(s)} is updated.',
+              ru: 'Он снова появится при следующем обновлении ${app.sourceName(s)}.',
+              zh: '下次更新 ${app.sourceName(s)} 时将重新恢复。',
+            ),
+      confirmLabel: tr('Delete', ru: 'Удалить', zh: '删除'),
       destructive: true,
     );
     if (ok) await app.deleteServer(s.id);
@@ -110,9 +132,17 @@ class _ServersScreenState extends State<ServersScreen> {
     final count = app.servers.where((s) => s.subscriptionId == sub.id).length;
     final ok = await confirmDialog(
       context,
-      title: 'Remove ${sub.name}?',
-      message: 'Its $count server${count == 1 ? '' : 's'} will be removed.',
-      confirmLabel: 'Remove',
+      title: tr(
+        'Remove ${sub.name}?',
+        ru: 'Удалить ${sub.name}?',
+        zh: '移除 ${sub.name}？',
+      ),
+      message: tr(
+        'Its ${L10n.serverCount(count)} will be removed.',
+        ru: 'Будет удалено: ${L10n.serverCount(count)}.',
+        zh: '其中的 ${L10n.serverCount(count)} 将被移除。',
+      ),
+      confirmLabel: tr('Remove', ru: 'Удалить', zh: '移除'),
       destructive: true,
     );
     if (!ok) return;
@@ -159,17 +189,17 @@ class _ServersScreenState extends State<ServersScreen> {
 
         final info = sub == null
             ? (app.subscriptions.length == 1
-                  ? '${app.subscriptions.first.name} updated ${agoLabel(app.subscriptions.first.updatedAt)}'
+                  ? '${app.subscriptions.first.name} ${tr('updated', ru: 'обновлена', zh: '更新于')} ${agoLabel(app.subscriptions.first.updatedAt)}'
                   : '')
-            : '${sub.lastError != null ? '⚠ ' : ''}updated ${agoLabel(sub.updatedAt)}';
+            : '${sub.lastError != null ? '⚠ ' : ''}${tr('updated', ru: 'обновлена', zh: '更新于')} ${agoLabel(sub.updatedAt)}';
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             PageToolbar(
-              title: 'Servers',
+              title: tr('Servers', ru: 'Серверы', zh: '服务器'),
               search: SearchField(
-                hint: 'Search servers',
+                hint: tr('Search servers', ru: 'Поиск серверов', zh: '搜索服务器'),
                 onChanged: (v) => setState(() => _query = v),
               ),
               actions: [
@@ -181,8 +211,16 @@ class _ServersScreenState extends State<ServersScreen> {
                 ToolbarButton(
                   icon: app.testingLatency ? AppIcons.stop : AppIcons.bolt,
                   tooltip: app.testingLatency
-                      ? 'Stop ping checks'
-                      : 'Test latency of all servers',
+                      ? tr(
+                          'Stop ping checks',
+                          ru: 'Остановить проверку пинга',
+                          zh: '停止延迟测试',
+                        )
+                      : tr(
+                          'Test latency of all servers',
+                          ru: 'Проверить задержку всех серверов',
+                          zh: '测试所有服务器延迟',
+                        ),
                   busy: app.stoppingLatency,
                   busyEffect: BusyEffect.pulse,
                   onTap: app.testingLatency
@@ -191,7 +229,11 @@ class _ServersScreenState extends State<ServersScreen> {
                 ),
                 ToolbarButton(
                   icon: AppIcons.refresh,
-                  tooltip: 'Update subscriptions',
+                  tooltip: tr(
+                    'Update subscriptions',
+                    ru: 'Обновить подписки',
+                    zh: '更新订阅',
+                  ),
                   busy: app.updatingSubscriptions,
                   onTap: app.updateSubscriptions,
                 ),
@@ -199,24 +241,40 @@ class _ServersScreenState extends State<ServersScreen> {
                   alignRight: true,
                   items: [
                     AppMenuItem(
-                      label: 'Add subscription…',
+                      label: tr(
+                        'Add subscription…',
+                        ru: 'Добавить подписку…',
+                        zh: '添加订阅…',
+                      ),
                       icon: AppIcons.link,
                       onTap: () => showAddSubscriptionDialog(context, app),
                     ),
                     AppMenuItem(
-                      label: 'Add servers…',
+                      label: tr(
+                        'Add servers…',
+                        ru: 'Добавить серверы…',
+                        zh: '添加服务器…',
+                      ),
                       icon: AppIcons.edit,
                       onTap: () => showPasteServersDialog(context, app),
                     ),
                     AppMenuItem(
-                      label: 'Import from clipboard',
+                      label: tr(
+                        'Import from clipboard',
+                        ru: 'Импорт из буфера обмена',
+                        zh: '从剪贴板导入',
+                      ),
                       icon: AppIcons.copy,
                       onTap: () => importFromClipboard(context, app),
                     ),
                   ],
                   builder: (context, open, toggle) => ToolbarButton(
                     icon: AppIcons.plus,
-                    tooltip: 'Add server or subscription',
+                    tooltip: tr(
+                      'Add server or subscription',
+                      ru: 'Добавить сервер или подписку',
+                      zh: '添加服务器或订阅',
+                    ),
                     active: open,
                     onTap: toggle,
                   ),
@@ -251,26 +309,45 @@ class _ServersScreenState extends State<ServersScreen> {
                           alignRight: true,
                           items: [
                             AppMenuItem(
-                              label: 'Edit…',
+                              label: tr('Edit…', ru: 'Изменить…', zh: '编辑…'),
                               icon: AppIcons.edit,
                               onTap: () =>
                                   showEditSubscriptionDialog(context, app, sub),
                             ),
                             AppMenuItem(
-                              label: 'Update now',
+                              label: tr(
+                                'Update now',
+                                ru: 'Обновить сейчас',
+                                zh: '立即更新',
+                              ),
                               icon: AppIcons.refresh,
                               onTap: () => app.updateSubscription(sub.id),
                             ),
                             AppMenuItem(
-                              label: 'Copy URL',
+                              label: tr(
+                                'Copy URL',
+                                ru: 'Копировать URL',
+                                zh: '复制链接',
+                              ),
                               icon: AppIcons.copy,
                               onTap: () {
                                 Clipboard.setData(ClipboardData(text: sub.url));
-                                showToast(context, 'Subscription URL copied');
+                                showToast(
+                                  context,
+                                  tr(
+                                    'Subscription URL copied',
+                                    ru: 'URL подписки скопирован',
+                                    zh: '订阅链接已复制',
+                                  ),
+                                );
                               },
                             ),
                             AppMenuItem(
-                              label: 'Remove subscription',
+                              label: tr(
+                                'Remove subscription',
+                                ru: 'Удалить подписку',
+                                zh: '移除订阅',
+                              ),
                               icon: AppIcons.trash,
                               destructive: true,
                               onTap: () => removeSubscription(sub),
@@ -278,7 +355,11 @@ class _ServersScreenState extends State<ServersScreen> {
                           ],
                           builder: (context, open, toggle) => ToolbarButton(
                             icon: AppIcons.more,
-                            tooltip: 'Subscription actions',
+                            tooltip: tr(
+                              'Subscription actions',
+                              ru: 'Действия с подпиской',
+                              zh: '订阅操作',
+                            ),
                             active: open,
                             onTap: toggle,
                           ),
@@ -339,16 +420,24 @@ class _ServersScreenState extends State<ServersScreen> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Text(
-                            'No servers yet',
-                            style: TextStyle(
+                          Text(
+                            tr(
+                              'No servers yet',
+                              ru: 'Серверов пока нет',
+                              zh: '暂无服务器',
+                            ),
+                            style: const TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Add a subscription or paste share links / Xray JSON.',
+                            tr(
+                              'Add a subscription or paste share links / Xray JSON.',
+                              ru: 'Добавьте подписку или вставьте ссылки / JSON Xray.',
+                              zh: '添加订阅或粘贴分享链接 / Xray JSON。',
+                            ),
                             style: TextStyle(
                               fontSize: 13,
                               color: AppColors.label,
@@ -359,13 +448,21 @@ class _ServersScreenState extends State<ServersScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               SmallButton(
-                                label: 'Add servers…',
+                                label: tr(
+                                  'Add servers…',
+                                  ru: 'Добавить серверы…',
+                                  zh: '添加服务器…',
+                                ),
                                 onTap: () =>
                                     showPasteServersDialog(context, app),
                               ),
                               const SizedBox(width: 8),
                               SmallButton(
-                                label: 'Add subscription…',
+                                label: tr(
+                                  'Add subscription…',
+                                  ru: 'Добавить подписку…',
+                                  zh: '添加订阅…',
+                                ),
                                 onTap: () =>
                                     showAddSubscriptionDialog(context, app),
                               ),
@@ -375,6 +472,8 @@ class _ServersScreenState extends State<ServersScreen> {
                       ),
                     );
                   }
+
+                  final autoBanner = _AutoProfileBanner(app: app);
 
                   if (c.maxWidth >= 820) {
                     return Padding(
@@ -387,7 +486,9 @@ class _ServersScreenState extends State<ServersScreen> {
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 filters,
-                                const SizedBox(height: 12),
+                                const SizedBox(height: 10),
+                                autoBanner,
+                                const SizedBox(height: 10),
                                 Flexible(child: table),
                               ],
                             ),
@@ -410,7 +511,9 @@ class _ServersScreenState extends State<ServersScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         filters,
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 10),
+                        autoBanner,
+                        const SizedBox(height: 10),
                         table,
                         if (details != null) ...[
                           const SizedBox(height: 16),
@@ -425,6 +528,101 @@ class _ServersScreenState extends State<ServersScreen> {
           ],
         );
       },
+    );
+  }
+}
+
+class _AutoProfileBanner extends StatelessWidget {
+  const _AutoProfileBanner({required this.app});
+  final AppController app;
+
+  @override
+  Widget build(BuildContext context) {
+    final target = app.isAutoSelected ? app.selected : app.fastestServer;
+    if (target == null) return const SizedBox.shrink();
+    final selected = app.isAutoSelected;
+    final connected = selected && app.isConnected;
+
+    return Hoverable(
+      key: const Key('servers-auto-profile'),
+      onTap: app.selectAuto,
+      builder: (context, hover, _) => AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: selected
+              ? AppColors.primary.withValues(alpha: 0.12)
+              : hover
+              ? Colors.white.withValues(alpha: 0.04)
+              : AppColors2.tableBg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected
+                ? AppColors.primary.withValues(alpha: 0.48)
+                : AppColors.sidebarBorder,
+          ),
+        ),
+        child: Row(
+          children: [
+            if (connected) ...[
+              const StatusDot(on: true),
+              const SizedBox(width: 8),
+            ],
+            const AutoAvatar(size: 30),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    tr(
+                      'Auto — Fastest',
+                      ru: 'Авто — Самый быстрый',
+                      zh: '自动 — 最快',
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: selected
+                          ? AppColors.onPrimaryContainer
+                          : AppColors.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    '${tr('Via', ru: 'Через', zh: '当前')} ${target.shortName} · ${target.stack}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: AppColors.label),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            PingIndicator(
+              server: target,
+              status: app.pingStatus(target.id),
+              fontSize: 12,
+            ),
+            const SizedBox(width: 10),
+            SmallButton(
+              label: connected
+                  ? tr('Disconnect', ru: 'Отключить', zh: '断开')
+                  : (selected
+                        ? tr('Connect', ru: 'Подключить', zh: '连接')
+                        : tr('Use Auto', ru: 'Выбрать Авто', zh: '使用自动')),
+              onTap: app.isBusy
+                  ? null
+                  : connected
+                  ? app.disconnect
+                  : (selected ? app.connectToAuto : app.selectAuto),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

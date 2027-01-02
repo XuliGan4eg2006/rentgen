@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/watchdog.dart';
+import '../../l10n/app_strings.dart';
 import '../../models/core_activity.dart';
 import '../../theme/tokens.dart';
 import '../widgets/app_icon.dart';
@@ -11,14 +12,20 @@ import 'core_activity_dialog.dart';
 import 'window_chrome.dart';
 
 enum AppSection {
-  home('Home', AppIcons.home),
-  servers('Servers', AppIcons.servers),
-  logs('Logs', AppIcons.logs),
-  settings('Settings', AppIcons.settings);
+  home(AppIcons.home),
+  servers(AppIcons.servers),
+  logs(AppIcons.logs),
+  settings(AppIcons.settings);
 
-  const AppSection(this.label, this.icon);
-  final String label;
+  const AppSection(this.icon);
   final AppIcons icon;
+
+  String get label => switch (this) {
+    AppSection.home => tr('Home', ru: 'Главная', zh: '主页'),
+    AppSection.servers => tr('Servers', ru: 'Серверы', zh: '服务器'),
+    AppSection.logs => tr('Logs', ru: 'Журнал', zh: '日志'),
+    AppSection.settings => tr('Settings', ru: 'Настройки', zh: '设置'),
+  };
 }
 
 class Sidebar extends StatelessWidget {
@@ -230,7 +237,11 @@ class _UpdateNoticeCard extends StatelessWidget {
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
-                    'Update available',
+                    tr(
+                      'Update available',
+                      ru: 'Доступно обновление',
+                      zh: '有可用更新',
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -241,7 +252,11 @@ class _UpdateNoticeCard extends StatelessWidget {
                   ),
                 ),
                 Tooltip(
-                  message: 'Dismiss update notification',
+                  message: tr(
+                    'Dismiss update notification',
+                    ru: 'Скрыть уведомление об обновлении',
+                    zh: '忽略更新提示',
+                  ),
                   child: Hoverable(
                     onTap: app.dismissAvailableUpdate,
                     builder: (context, closeHover, _) => Padding(
@@ -260,7 +275,7 @@ class _UpdateNoticeCard extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              '${release.tag} · View release →',
+              '${release.tag} · ${tr('View release →', ru: 'Открыть релиз →', zh: '查看版本 →')}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: kMono.copyWith(
@@ -291,19 +306,46 @@ class _StatusCard extends StatelessWidget {
         final status = app.status;
         final server = app.selected;
         final title = switch (status) {
-          ConnectionStatus.connected => 'Connected',
-          ConnectionStatus.connecting => 'Connecting…',
-          ConnectionStatus.disconnecting => 'Disconnecting…',
-          ConnectionStatus.disconnected => 'Not connected',
+          ConnectionStatus.connected => tr(
+            'Connected',
+            ru: 'Подключено',
+            zh: '已连接',
+          ),
+          ConnectionStatus.connecting => tr(
+            'Connecting…',
+            ru: 'Подключение…',
+            zh: '正在连接…',
+          ),
+          ConnectionStatus.disconnecting => tr(
+            'Disconnecting…',
+            ru: 'Отключение…',
+            zh: '正在断开…',
+          ),
+          ConnectionStatus.disconnected => tr(
+            'Not connected',
+            ru: 'Не подключено',
+            zh: '未连接',
+          ),
         };
         final String? detail = switch (status) {
           ConnectionStatus.connected => null,
           ConnectionStatus.connecting when app.coreInstallProgress != null =>
-            'Downloading Xray-core… ${(app.coreInstallProgress! * 100).round()}%',
-          ConnectionStatus.connecting => 'Establishing tunnel…',
-          ConnectionStatus.disconnecting => 'Closing the tunnel',
-          ConnectionStatus.disconnected when server == null =>
+            '${tr('Downloading Xray-core…', ru: 'Загрузка Xray-core…', zh: '正在下载 Xray-core…')} ${(app.coreInstallProgress! * 100).round()}%',
+          ConnectionStatus.connecting => tr(
+            'Establishing tunnel…',
+            ru: 'Установка туннеля…',
+            zh: '正在建立隧道…',
+          ),
+          ConnectionStatus.disconnecting => tr(
+            'Closing the tunnel',
+            ru: 'Закрытие туннеля',
+            zh: '正在关闭隧道',
+          ),
+          ConnectionStatus.disconnected when server == null => tr(
             'Add a subscription to get started',
+            ru: 'Добавьте подписку для начала',
+            zh: '添加订阅以开始使用',
+          ),
           ConnectionStatus.disconnected => null,
         };
         final ip = app.isConnected ? app.exitIp : null;
@@ -344,7 +386,17 @@ class _StatusCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 6),
-              _line(server?.shortName ?? 'No server selected'),
+              _line(
+                server == null
+                    ? tr(
+                        'No server selected',
+                        ru: 'Сервер не выбран',
+                        zh: '未选择服务器',
+                      )
+                    : (app.isAutoSelected
+                          ? '${tr('Auto', ru: 'Авто', zh: '自动')} · ${server.shortName}'
+                          : server.shortName),
+              ),
               if (detail != null) ...[
                 const SizedBox(height: 4),
                 _line(detail),
@@ -393,7 +445,12 @@ class _WatchdogCard extends StatelessWidget {
     final snap = app.watchdog.snapshot;
     final state = snap.state;
     if (!enabled || (state == WatchdogState.idle && !app.isConnected)) {
-      return _SidebarCard(child: _heading('Watchdog · Idle', AppColors.label));
+      return _SidebarCard(
+        child: _heading(
+          tr('Watchdog · Idle', ru: 'Watchdog · Ожидание', zh: '看门狗 · 空闲'),
+          AppColors.label,
+        ),
+      );
     }
 
     final dotColor = switch (state) {
@@ -412,7 +469,7 @@ class _WatchdogCard extends StatelessWidget {
     Widget probe(String label, bool? ok, int? ms, Color failColor) {
       final (value, color) = switch (ok) {
         true when ms != null => ('$ms ms', AppColors.onSurfaceVariant),
-        false => ('down', failColor),
+        false => (tr('down', ru: 'недоступен', zh: '离线'), failColor),
         _ => ('—', AppColors.label),
       };
       return _row(label, value, color);
@@ -423,26 +480,37 @@ class _WatchdogCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _heading(
-            naming ? 'Watchdog · ${state.label}' : 'Watchdog',
+            naming
+                ? '${tr('Watchdog', ru: 'Watchdog', zh: '看门狗')} · ${state.label}'
+                : tr('Watchdog', ru: 'Watchdog', zh: '看门狗'),
             headingColor,
             dot: dotColor,
           ),
           if (app.settings.watchdogCheckInternet)
             probe(
-              'Direct',
+              tr('Direct', ru: 'Напрямую', zh: '直连'),
               snap.internetOk,
               snap.internetMs,
               AppColors2.warning,
             ),
-          probe('Proxy', snap.proxyOk, snap.proxyMs, AppColors2.error),
+          probe(
+            tr('Proxy', ru: 'Прокси', zh: '代理'),
+            snap.proxyOk,
+            snap.proxyMs,
+            AppColors2.error,
+          ),
           if (app.settings.watchdogHotSwap)
             _row(
-              'Standby',
+              tr('Standby', ru: 'Резерв', zh: '备用'),
               snap.scanning
-                  ? 'checking…'
+                  ? tr('checking…', ru: 'проверка…', zh: '检测中…')
                   : snap.ready > 0
-                  ? '${snap.ready} ready'
-                  : 'none',
+                  ? tr(
+                      '${snap.ready} ready',
+                      ru: '${snap.ready} готово',
+                      zh: '${snap.ready} 个就绪',
+                    )
+                  : tr('none', ru: 'нет', zh: '无'),
               !snap.scanning && snap.ready > 0
                   ? AppColors.onSurfaceVariant
                   : AppColors.sectionLabel,
@@ -450,7 +518,7 @@ class _WatchdogCard extends StatelessWidget {
           ValueListenableBuilder<int>(
             valueListenable: app.clockTickNotifier,
             builder: (context, _, _) => _row(
-              'Next check',
+              tr('Next check', ru: 'След. проверка', zh: '下次检查'),
               snap.nextCheckLabel(DateTime.now(), enabled: true),
               AppColors.sectionLabel,
             ),
@@ -540,13 +608,20 @@ class _CoreActivityCard extends StatelessWidget {
     if (status == ConnectionStatus.disconnected ||
         status == ConnectionStatus.disconnecting) {
       return _SidebarCard(
-        child: _WatchdogCard._heading('Xray Core · Idle', AppColors.label),
+        child: _WatchdogCard._heading(
+          tr('Xray Core · Idle', ru: 'Xray Core · Ожидание', zh: 'Xray 核心 · 空闲'),
+          AppColors.label,
+        ),
       );
     }
     if (status == ConnectionStatus.connecting) {
       return _SidebarCard(
         child: _WatchdogCard._heading(
-          'Xray Core · Starting',
+          tr(
+            'Xray Core · Starting',
+            ru: 'Xray Core · Запуск',
+            zh: 'Xray 核心 · 启动中',
+          ),
           AppColors2.warning,
           dot: AppColors2.warning,
         ),
@@ -561,10 +636,26 @@ class _CoreActivityCard extends StatelessWidget {
       CoreProbeState.ready || CoreProbeState.none => AppColors.primary,
     };
     final heading = switch (state) {
-      CoreProbeState.probing => 'Xray Core · Probing',
-      CoreProbeState.degraded => 'Xray Core · Fallback',
-      CoreProbeState.error => 'Xray Core · All down',
-      CoreProbeState.ready || CoreProbeState.none => 'Xray Core',
+      CoreProbeState.probing => tr(
+        'Xray Core · Probing',
+        ru: 'Xray Core · Проверка',
+        zh: 'Xray 核心 · 探测中',
+      ),
+      CoreProbeState.degraded => tr(
+        'Xray Core · Fallback',
+        ru: 'Xray Core · Резерв',
+        zh: 'Xray 核心 · 回退',
+      ),
+      CoreProbeState.error => tr(
+        'Xray Core · All down',
+        ru: 'Xray Core · Все недоступны',
+        zh: 'Xray 核心 · 全部离线',
+      ),
+      CoreProbeState.ready || CoreProbeState.none => tr(
+        'Xray Core',
+        ru: 'Xray Core',
+        zh: 'Xray 核心',
+      ),
     };
     final isBalancerOrObs = a.hasBalancers || a.hasObservatory;
     final nextProbe = a.nextProbeLabel(DateTime.now());
@@ -605,7 +696,11 @@ class _CoreActivityCard extends StatelessWidget {
     }
 
     return Tooltip(
-      message: 'Click to inspect Xray core outbounds and routes',
+      message: tr(
+        'Click to inspect Xray core outbounds and routes',
+        ru: 'Нажмите, чтобы открыть диагностику Xray Core',
+        zh: '点击查看 Xray 核心出站和路由详情',
+      ),
       waitDuration: const Duration(milliseconds: 700),
       child: Hoverable(
         onTap: () => showCoreActivityDialog(context, app),

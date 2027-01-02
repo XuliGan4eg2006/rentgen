@@ -22,6 +22,7 @@ import '../core/proxy_core.dart';
 import '../core/subscription_parser.dart';
 import '../core/system_proxy.dart';
 import '../core/watchdog.dart';
+import '../l10n/app_strings.dart';
 import '../models/core_activity.dart';
 import '../models/log_entry.dart';
 import '../models/server.dart';
@@ -166,7 +167,8 @@ class AppController extends ChangeNotifier {
     final stored = await _storage.load();
     _subscriptions = [...stored.subscriptions];
     _servers = [...stored.servers];
-    _selectedId = stored.selectedId;
+    _selectedId =
+        stored.selectedId ?? (_servers.isNotEmpty ? autoServerId : null);
     userGeo = stored.userGeo;
     _lastSettingsSignature = _settingsSignature();
     _lastMode = settings.mode;
@@ -357,12 +359,47 @@ class AppController extends ChangeNotifier {
   }
 
   String sourceName(Server s) =>
-      subscriptionById(s.subscriptionId)?.name ?? 'Manual';
+      subscriptionById(s.subscriptionId)?.name ??
+      tr('Manual', ru: 'Вручную', zh: '手动');
+
+  /// Sentinel selection id for the built-in Auto (Fastest) profile.
+  static const autoServerId = '__rentgen_auto__';
 
   String? _selectedId;
+  String? _connectedServerId;
+
+  /// True when the built-in Auto (Fastest) profile is selected (the default).
+  bool get isAutoSelected =>
+      _servers.isNotEmpty &&
+      (_selectedId == null || _selectedId == autoServerId);
+
+  /// The fastest reachable server by measured latency, falling back to the
+  /// first non-failed server (or the first server if all failed or none have
+  /// been pinged yet).
+  Server? get fastestServer {
+    if (_servers.isEmpty) return null;
+    Server? best;
+    for (final s in _servers) {
+      if (s.pingFailed || s.pingMs == null) continue;
+      if (best == null || s.pingMs! < best.pingMs!) best = s;
+    }
+    if (best != null) return best;
+    for (final s in _servers) {
+      if (!s.pingFailed) return s;
+    }
+    return _servers.first;
+  }
+
   Server? get selected {
     if (_servers.isEmpty) return null;
-    return byId(_selectedId ?? '') ?? _servers.first;
+    if (isAutoSelected) {
+      if (_connectedServerId != null) {
+        final active = byId(_connectedServerId!);
+        if (active != null) return active;
+      }
+      return fastestServer;
+    }
+    return byId(_selectedId!) ?? fastestServer;
   }
 
   Server? byId(String id) {
@@ -504,12 +541,26 @@ class AppController extends ChangeNotifier {
 
   Future<void> connect() => _connectInternal(notifyWatchdog: true);
 
-  Future<void> _connectInternal({required bool notifyWatchdog}) async {
+  Future<void> _connectInternal({
+    required bool notifyWatchdog,
+    Server? serverOverride,
+  }) async {
     if (_status != ConnectionStatus.disconnected) return;
-    final server = selected;
+    final server =
+        serverOverride ?? (isAutoSelected ? fastestServer : selected);
     if (server == null) {
       _say('Add a subscription or server first');
       return;
+    }
+    _connectedServerId = server.id;
+    if (isAutoSelected && serverOverride == null) {
+      logs.log(
+        LogLevel.info,
+        'auto',
+        server.pingMs != null
+            ? 'Auto selected ${server.shortName} (${server.pingMs} ms)'
+            : 'Auto selected ${server.shortName} (no ping yet)',
+      );
     }
     _trafficHistory.clear();
     _status = ConnectionStatus.connecting;
@@ -721,6 +772,7 @@ class AppController extends ChangeNotifier {
       }
       await _core.stop();
       _activeRunConfig = null;
+      _connectedServerId = null;
       _status = ConnectionStatus.disconnected;
     }
     notifyListeners();
@@ -808,6 +860,7 @@ class AppController extends ChangeNotifier {
     }
     await _core.stop();
     _activeRunConfig = null;
+    _connectedServerId = null;
     _clock?.cancel();
     _clock = null;
     _connectedAt = null;
@@ -862,17 +915,52 @@ class AppController extends ChangeNotifier {
 
   Future<void> selectServer(String id) async {
     if (id == _selectedId) return;
+    final runningSame = isConnected && _connectedServerId == id;
     _selectedId = id;
     _persist();
     notifyListeners();
     _syncTray();
     watchdog.kicked(delay: const Duration(seconds: 3));
-    if (isConnected) await reconnect();
+    if (isConnected && !runningSame) await reconnect();
+  }
+
+  /// Switches selection to the built-in Auto (Fastest) profile. If already
+  /// connected to a different server than [fastestServer], reconnects to the
+  /// fastest server; otherwise keeps the active tunnel uninterrupted.
+  Future<void> selectAuto() async {
+    if (_servers.isEmpty) return;
+    final wasAuto = _selectedId == autoServerId;
+    final prevRunningId = _connectedServerId;
+    _selectedId = autoServerId;
+    _persist();
+    notifyListeners();
+    _syncTray();
+    watchdog.kicked(delay: const Duration(seconds: 3));
+    final target = fastestServer;
+    if (isConnected && target != null && target.id != prevRunningId) {
+      await reconnect();
+    } else if (!wasAuto && isConnected && target != null) {
+      logs.log(
+        LogLevel.info,
+        'auto',
+        'Auto mode active — already on fastest server ${target.shortName}',
+      );
+    }
+  }
+
+  /// Selects the Auto (Fastest) profile and connects if currently disconnected.
+  Future<void> connectToAuto() async {
+    if (!isAutoSelected) await selectAuto();
+    if (_status == ConnectionStatus.disconnected) await connect();
   }
 
   Future<bool> _activateServerForWatchdog(String id) async {
-    if (_closing || byId(id) == null) return false;
-    _selectedId = id;
+    final target = byId(id);
+    if (_closing || target == null) return false;
+    final keepAuto = isAutoSelected;
+    if (!keepAuto) {
+      _selectedId = id;
+    }
     _persist();
     notifyListeners();
     _syncTray();
@@ -880,7 +968,7 @@ class AppController extends ChangeNotifier {
       await _disconnectInternal(notifyWatchdog: false);
     }
     if (_status != ConnectionStatus.disconnected) return false;
-    await _connectInternal(notifyWatchdog: false);
+    await _connectInternal(notifyWatchdog: false, serverOverride: target);
     return isConnected;
   }
 
@@ -899,7 +987,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> connectTo(String id) async {
-    if (id != selected?.id) await selectServer(id);
+    if (id != _selectedId) await selectServer(id);
     if (_status == ConnectionStatus.disconnected) await connect();
   }
 
@@ -1007,6 +1095,7 @@ class AppController extends ChangeNotifier {
     final wasWatchdogEnabled = _lastWatchdogEnabled;
     _lastWatchdogEnabled = settings.watchdogEnabled;
     AppColors.applyDynamic(settings.dynamicColor);
+    L10n.setLanguage(settings.language);
     watchdog.onSettingsChanged(wasEnabled: wasWatchdogEnabled);
     _syncTray();
     if (settings.mode != _lastMode) {
@@ -1048,7 +1137,11 @@ class AppController extends ChangeNotifier {
         isBusy ? 'tray_busy' : (isConnected ? 'tray_connected' : 'tray_idle'),
         template: true,
       )
-      ..setTooltip('$title · ${s?.name ?? ''}');
+      ..setTooltip(
+        isAutoSelected && s != null
+            ? '$title · Auto (${s.shortName})'
+            : '$title · ${s?.name ?? ''}',
+      );
   }
 
   Timer? _widgetSyncTimer;
@@ -1088,8 +1181,18 @@ class AppController extends ChangeNotifier {
     final includeConfigs = _widgetSyncNeedsConfigs;
     _widgetSyncNeedsConfigs = false;
     final sel = selected;
+    final auto = isAutoSelected;
+    final fastest = fastestServer;
     final sorted = settings.defaultServerSort.apply(_servers);
     final serversPayload = jsonEncode([
+      if (fastest != null)
+        {
+          'id': autoServerId,
+          'name': 'Auto · ${fastest.shortName}',
+          'cc': 'AUTO',
+          'stack': 'Auto · Fastest',
+          if (fastest.pingMs != null) 'pingMs': fastest.pingMs,
+        },
       for (final s in sorted)
         {
           'id': s.id,
@@ -1115,12 +1218,17 @@ class AppController extends ChangeNotifier {
           configs[s.id] = jsonEncode(buildTunConfig(s, opts));
         } catch (_) {}
       }
+      if (fastest != null && configs[fastest.id] != null) {
+        configs[autoServerId] = configs[fastest.id]!;
+      }
     }
     await core.syncWidgetState(
       status: _status.name,
-      selectedId: sel?.id ?? '',
-      selectedName: sel?.shortName ?? '',
-      selectedCountry: sel?.countryCode ?? '',
+      selectedId: auto ? autoServerId : (sel?.id ?? ''),
+      selectedName: sel == null
+          ? ''
+          : (auto ? 'Auto · ${sel.shortName}' : sel.shortName),
+      selectedCountry: auto ? 'AUTO' : (sel?.countryCode ?? ''),
       selectedStack: sel?.stack ?? '',
       selectedPingMs: sel?.pingMs,
       exitIp: isConnected ? (exitIp ?? '') : '',
@@ -1141,7 +1249,7 @@ class AppController extends ChangeNotifier {
     var changed = false;
     if (event.selectedId != null &&
         event.selectedId != _selectedId &&
-        byId(event.selectedId!) != null) {
+        (event.selectedId == autoServerId || byId(event.selectedId!) != null)) {
       _selectedId = event.selectedId;
       _storage.save(_snapshot);
       changed = true;
@@ -1338,8 +1446,9 @@ class AppController extends ChangeNotifier {
         ? others.length
         : firstIndex.clamp(0, others.length);
     _servers = [...others.sublist(0, at), ...fresh, ...others.sublist(at)];
-    if (_selectedId == null || byId(_selectedId!) == null) {
-      _selectedId = fresh.first.id;
+    if (_selectedId == null ||
+        (_selectedId != autoServerId && byId(_selectedId!) == null)) {
+      _selectedId = autoServerId;
     }
     logs.log(
       LogLevel.info,
@@ -1401,7 +1510,11 @@ class AppController extends ChangeNotifier {
     }
     _subscriptions = _subscriptions.where((s) => s.id != id).toList();
     _servers = _servers.where((s) => s.subscriptionId != id).toList();
-    if (removingSelected) _selectedId = _servers.firstOrNull?.id;
+    if (_servers.isEmpty) {
+      _selectedId = null;
+    } else if (removingSelected && !isAutoSelected) {
+      _selectedId = autoServerId;
+    }
     _persist();
     notifyListeners();
     _syncTray();
@@ -1438,7 +1551,7 @@ class AppController extends ChangeNotifier {
       added++;
     }
     _servers = [..._servers, ...fresh];
-    _selectedId ??= fresh.first.id;
+    _selectedId ??= autoServerId;
     logs.log(
       LogLevel.info,
       'import',
@@ -1482,7 +1595,11 @@ class AppController extends ChangeNotifier {
       await disconnect();
     }
     _servers = _servers.where((s) => s.id != id).toList();
-    if (_selectedId == id) _selectedId = _servers.firstOrNull?.id;
+    if (_servers.isEmpty) {
+      _selectedId = null;
+    } else if (_selectedId == id) {
+      _selectedId = autoServerId;
+    }
     _persist();
     notifyListeners();
     _syncTray();
@@ -1620,15 +1737,19 @@ class AppController extends ChangeNotifier {
             },
         ], concurrency: concurrency);
       }
+      final cancelled = tester.isCancelled;
       if (!_closing) {
         logs.log(
           LogLevel.info,
           'latency',
-          tester.isCancelled
+          cancelled
               ? 'Stopped ping checks: $latencyCompleted of $latencyTotal completed'
               : 'Tested ${targets.length} profiles through Xray, $failed failed',
         );
         _persist();
+      }
+      if (!_closing && !cancelled) {
+        await _maybeSwitchAutoAfterLatency();
       }
     } finally {
       await tester.close();
@@ -1638,6 +1759,27 @@ class AppController extends ChangeNotifier {
       watchdog.resume();
       if (!_closing) notifyListeners();
     }
+  }
+
+  Future<void> _maybeSwitchAutoAfterLatency() async {
+    if (_closing || !isAutoSelected || !isConnected) return;
+    final best = fastestServer;
+    if (best == null || best.pingMs == null || best.id == _connectedServerId) {
+      return;
+    }
+    final current = _connectedServerId == null ? null : byId(_connectedServerId!);
+    final strictlyBetter =
+        current == null ||
+        current.pingFailed ||
+        current.pingMs == null ||
+        best.pingMs! < current.pingMs!;
+    if (!strictlyBetter) return;
+    logs.log(
+      LogLevel.info,
+      'auto',
+      'Auto switching to faster server ${best.shortName} (${best.pingMs} ms)',
+    );
+    await reconnect();
   }
 
   Future<void> _testLatencyAndroid(
@@ -1708,6 +1850,7 @@ class AppController extends ChangeNotifier {
         }
         notifyListeners();
       }
+      final cancelled = stoppingLatency;
       if (!_closing) {
         logs.log(
           LogLevel.info,
@@ -1715,6 +1858,9 @@ class AppController extends ChangeNotifier {
           'Tested ${targets.length} profiles via libXray, $failed failed',
         );
         _persist();
+      }
+      if (!_closing && !cancelled) {
+        await _maybeSwitchAutoAfterLatency();
       }
     } finally {
       testingLatency = false;
